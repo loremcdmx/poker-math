@@ -22,7 +22,7 @@ import {
   type PotInputMode,
   sanitizeNumber,
 } from '../lib/pokerMath'
-import { useLocalStorageState } from '../lib/storage'
+import { isNumberInRange, isOneOf, useLocalStorageState } from '../lib/storage'
 
 function scrollToSection(sectionId: string) {
   document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto', block: 'start' })
@@ -42,28 +42,69 @@ const INVENTORY_DRILL_SPOTS = [
 
 type InventoryDrillSpot = (typeof INVENTORY_DRILL_SPOTS)[number]
 
+// Persisted Igor inputs are checked on load against the limits of the fields that edit
+// them (sanitizeMin / sanitizeMax on each EditableNumberField, default 0.01..100000).
+// Keep the two in step. A stored value outside them cannot have come from this UI, so it
+// falls back to the field default instead of reaching the math.
+const POT_INPUT_MODES: readonly PotInputMode[] = ['clean', 'client']
+const KNOWN_MODES: readonly IgorInventoryMode[] = ['value', 'bluff']
+const MAX_STORED_FIELD_VALUE = 100000
+const isStoredAmount = isNumberInRange(0.01, MAX_STORED_FIELD_VALUE)
+const isStoredNonNegative = isNumberInRange(0, MAX_STORED_FIELD_VALUE)
+const isStoredPercent = isNumberInRange(0, 100)
+
 export function IgorMode({ displayMode }: IgorModeProps) {
   const [potInputMode, setPotInputMode] = useLocalStorageState<PotInputMode>(
     'pokermath.igor.pot-mode',
     'clean',
+    isOneOf(POT_INPUT_MODES),
   )
   const [knownMode, setKnownMode] = useLocalStorageState<IgorInventoryMode>(
     'pokermath.igor.known-mode',
     'value',
+    isOneOf(KNOWN_MODES),
   )
-  const [igorPot, setIgorPot] = useLocalStorageState('pokermath.igor.pot', 24)
-  const [igorBet, setIgorBet] = useLocalStorageState('pokermath.igor.bet', 19)
-  const [knownCount, setKnownCount] = useLocalStorageState('pokermath.igor.known-count', 88)
-  const [bluffPot, setBluffPot] = useLocalStorageState('pokermath.igor.bluff-pot', 100)
-  const [bluffBet, setBluffBet] = useLocalStorageState('pokermath.igor.bluff-bet', 50)
-  const [bluffEquity, setBluffEquity] = useLocalStorageState('pokermath.igor.bluff-equity', 25)
-  const [raisePot, setRaisePot] = useLocalStorageState('pokermath.igor.raise-pot', 8)
-  const [raiseBet, setRaiseBet] = useLocalStorageState('pokermath.igor.raise-bet', 5)
-  const [raiseTotal, setRaiseTotal] = useLocalStorageState('pokermath.igor.raise-total', 23)
-  const [lineStartPot, setLineStartPot] = useLocalStorageState('pokermath.igor.line-start-pot', 40)
-  const [lineFlopBet, setLineFlopBet] = useLocalStorageState('pokermath.igor.line-flop-bet', 33)
-  const [lineTurnBet, setLineTurnBet] = useLocalStorageState('pokermath.igor.line-turn-bet', 75)
-  const [lineRiverBet, setLineRiverBet] = useLocalStorageState('pokermath.igor.line-river-bet', 125)
+  const [igorPot, setIgorPot] = useLocalStorageState('pokermath.igor.pot', 24, isStoredAmount)
+  const [igorBet, setIgorBet] = useLocalStorageState('pokermath.igor.bet', 19, isStoredAmount)
+  const [knownCount, setKnownCount] = useLocalStorageState(
+    'pokermath.igor.known-count',
+    88,
+    isStoredNonNegative,
+  )
+  const [bluffPot, setBluffPot] = useLocalStorageState('pokermath.igor.bluff-pot', 100, isStoredAmount)
+  const [bluffBet, setBluffBet] = useLocalStorageState('pokermath.igor.bluff-bet', 50, isStoredAmount)
+  const [bluffEquity, setBluffEquity] = useLocalStorageState(
+    'pokermath.igor.bluff-equity',
+    25,
+    isStoredPercent,
+  )
+  const [raisePot, setRaisePot] = useLocalStorageState('pokermath.igor.raise-pot', 8, isStoredAmount)
+  const [raiseBet, setRaiseBet] = useLocalStorageState('pokermath.igor.raise-bet', 5, isStoredAmount)
+  const [raiseTotal, setRaiseTotal] = useLocalStorageState(
+    'pokermath.igor.raise-total',
+    23,
+    isStoredAmount,
+  )
+  const [lineStartPot, setLineStartPot] = useLocalStorageState(
+    'pokermath.igor.line-start-pot',
+    40,
+    isStoredAmount,
+  )
+  const [lineFlopBet, setLineFlopBet] = useLocalStorageState(
+    'pokermath.igor.line-flop-bet',
+    33,
+    isStoredNonNegative,
+  )
+  const [lineTurnBet, setLineTurnBet] = useLocalStorageState(
+    'pokermath.igor.line-turn-bet',
+    75,
+    isStoredNonNegative,
+  )
+  const [lineRiverBet, setLineRiverBet] = useLocalStorageState(
+    'pokermath.igor.line-river-bet',
+    125,
+    isStoredNonNegative,
+  )
   const [inventoryDrillIndex, setInventoryDrillIndex] = useState(0)
   const [inventoryDrillGuess, setInventoryDrillGuess] = useState(4)
   const [inventoryDrillChecked, setInventoryDrillChecked] = useState(false)
