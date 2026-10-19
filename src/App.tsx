@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import './App.css'
+import { getPresetRangeCells, type CardCode } from './lib/combinatorics'
 import { CombinatoricsMode } from './modes/CombinatoricsMode'
 import { IgorMode } from './modes/IgorMode'
 import { QuickMode } from './modes/QuickMode'
@@ -19,6 +20,12 @@ function App() {
   const [appMode, setAppMode] = useState<AppMode>('quick')
   const [betPercent, setBetPercent] = useState(50)
   const [displayMode, setDisplayMode] = useState<DisplayMode>('percent')
+  // The range and the board are kept here, not in the Combinatorics panel, which unmounts
+  // whenever another tab is open.
+  const [comboCells, setComboCells] = useState<Set<string>>(
+    () => new Set(getPresetRangeCells('broadways')),
+  )
+  const [comboBoard, setComboBoard] = useState<Array<CardCode | ''>>(['', '', '', '', ''])
   const tabRefs = useRef<Record<AppMode, HTMLButtonElement | null>>({
     combinatorics: null,
     igor: null,
@@ -149,7 +156,15 @@ function App() {
           role="tabpanel"
           tabIndex={0}
         >
-          <CombinatoricsMode displayMode={displayMode} />
+          <CombinatoricsMode
+            displayMode={displayMode}
+            workspace={{
+              boardCards: comboBoard,
+              onBoardCardsChange: setComboBoard,
+              onSelectedCellsChange: setComboCells,
+              selectedCells: comboCells,
+            }}
+          />
         </section>
       ) : (
         <section aria-labelledby="igor-tab" id="igor-panel" role="tabpanel" tabIndex={0}>

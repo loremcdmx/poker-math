@@ -77,6 +77,34 @@ describe('App', () => {
     expect(document.title).toBe('Режим Игоря — Poker Math')
   })
 
+  it('keeps the Combinatorics range and board while another tab is open', async () => {
+    const user = userEvent.setup()
+
+    render(<App />)
+
+    await user.click(screen.getByRole('tab', { name: 'Комбинаторика' }))
+    await user.click(screen.getByRole('button', { name: 'Очистить' }))
+    await user.click(screen.getByRole('button', { name: 'TT+' }))
+    await user.click(screen.getByRole('button', { name: 'A♥' }))
+    await user.click(screen.getByRole('button', { name: 'K♦' }))
+    await user.click(screen.getByRole('button', { name: '7♣' }))
+
+    expect(screen.getAllByText(/5 классов/).length).toBeGreaterThan(0)
+
+    // Look at another tab and come back: the panel remounts, the work must still be there.
+    await user.click(screen.getByRole('tab', { name: 'Формулы шансов' }))
+    expect(screen.queryByRole('heading', { name: 'Готовые руки' })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'Комбинаторика' }))
+
+    // TT+ is five classes and thirty combos; the board is still A♥ K♦ 7♣, not "пока пустой".
+    expect(screen.getAllByText(/5 классов/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/25 классов/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'A♥ выбрано' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'K♦ выбрано' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '7♣ выбрано' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Готовые руки' })).toBeInTheDocument()
+  })
+
   it('describes the page in Russian, like the page itself', () => {
     const description = /<meta\s+name="description"\s+content="([^"]*)"/.exec(indexHtml)?.[1] ?? ''
 

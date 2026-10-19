@@ -1,8 +1,25 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
+} from 'react'
 import { BoardPicker } from '../components/BoardPicker'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
-import { formatDecimal, formatInteger, formatPercent, formatShare } from '../lib/formatters'
+import { drillVerdictLabels, judgeDrillAnswer, useDrillScore } from '../lib/drills'
+import {
+  formatDecimal,
+  formatEquation,
+  formatInteger,
+  formatPercent,
+  formatSheetPercent,
+  formatShare,
+} from '../lib/formatters'
 import {
   analyzeRange,
   getBackdoorLabel,
@@ -65,6 +82,56 @@ function getOutsDrillRule(spot: OutsDrillSpot) {
   return Math.min(100, spot.outs * (spot.street === 'flop' ? 4 : 2))
 }
 
+const OUTS_MAX = 20
+
+/** The rule counts as "holding" while it is within this many points of the exact value. */
+const RULE_TOLERANCE_POINTS = 2
+
+/** The last outs count up to which `rule` stays within the tolerance of the exact equity. */
+function ruleAccuracyLimit(rule: (outs: number) => number, equity: (outs: number) => number) {
+  let limit = 0
+
+  for (let outs = 1; outs <= OUTS_MAX; outs += 1) {
+    if (Math.abs(rule(outs) - equity(outs) * 100) > RULE_TOLERANCE_POINTS) {
+      break
+    }
+
+    limit = outs
+  }
+
+  return limit
+}
+
+// Worked out from the same formulas the cards show, so the copy cannot drift from the numbers.
+const FLOP_RULE_LIMIT = ruleAccuracyLimit((outs) => Math.min(100, outs * 4), flopToRiverEquity)
+const TURN_RULE_LIMIT = ruleAccuracyLimit((outs) => Math.min(100, outs * 2), turnToRiverEquity)
+
+/** The flop rule corrected for draws bigger than a flush draw: subtract the outs above eight. */
+function flopRuleCorrected(outs: number) {
+  return outs > 8 ? 4 * outs - (outs - 8) : 4 * outs
+}
+
+/** "=" when the percent shown is the value itself, "≈" when it is rounded to a tenth. */
+function percentSign(value: number) {
+  return Math.abs(value * 1000 - Math.round(value * 1000)) > 1e-7 ? '≈' : '='
+}
+
+/** "≈" in front of a figure that is already marked, no second sign. */
+function withApproxSign(text: string) {
+  return text.startsWith('≈') ? text : `≈ ${text}`
+}
+
+/**
+ * Exact equity is always printed as a percent. In fraction mode the nearest simple fraction
+ * follows it with its own "≈", so a rounded fraction is never labelled as the exact value.
+ */
+function formatExactEquity(value: number, displayMode: DisplayMode) {
+  // A no-break space keeps "≈" and the fraction on one line inside the parentheses.
+  return displayMode === 'fraction'
+    ? `${formatPercent(value)} (${formatShare(value, 'fraction', 12).replace('≈ ', '≈\u00a0')})`
+    : formatPercent(value)
+}
+
 type DragMode = 'add' | 'remove' | null
 
 const presetButtons = [
@@ -118,15 +185,33 @@ function ComboExamples({ examples }: { examples: readonly string[] }) {
   )
 }
 
-type CombinatoricsModeProps = {
-  displayMode: DisplayMode
+type BoardSlots = Array<CardCode | ''>
+
+const EMPTY_BOARD: BoardSlots = ['', '', '', '', '']
+
+/** Range and board the parent keeps, so they survive a visit to another tab. */
+export type CombinatoricsWorkspace = {
+  boardCards: BoardSlots
+  onBoardCardsChange: Dispatch<SetStateAction<BoardSlots>>
+  onSelectedCellsChange: Dispatch<SetStateAction<Set<string>>>
+  selectedCells: Set<string>
 }
 
-export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
-  const [selectedCells, setSelectedCells] = useState<Set<string>>(
+type CombinatoricsModeProps = {
+  displayMode: DisplayMode
+  /** Without it the mode keeps its own range and board, and loses them when it unmounts. */
+  workspace?: CombinatoricsWorkspace
+}
+
+export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeProps) {
+  const [ownSelectedCells, setOwnSelectedCells] = useState<Set<string>>(
     () => new Set(getPresetRangeCells('broadways')),
   )
-  const [boardCards, setBoardCards] = useState<Array<CardCode | ''>>(['', '', '', '', ''])
+  const [ownBoardCards, setOwnBoardCards] = useState<BoardSlots>(EMPTY_BOARD)
+  const selectedCells = workspace?.selectedCells ?? ownSelectedCells
+  const setSelectedCells = workspace?.onSelectedCellsChange ?? setOwnSelectedCells
+  const boardCards = workspace?.boardCards ?? ownBoardCards
+  const setBoardCards = workspace?.onBoardCardsChange ?? setOwnBoardCards
   const dragModeRef = useRef<DragMode>(null)
   const [isDragging, setIsDragging] = useState(false)
 
@@ -139,21 +224,26 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
     analysis.board.length === 0 ? 'борд пока пустой' : analysis.board.map(formatCard).join(' ')
   const [outs, setOuts] = useState(9)
   const [outsDrillIndex, setOutsDrillIndex] = useState(2)
-  const [outsDrillGuess, setOutsDrillGuess] = useState(36)
-  const [outsDrillChecked, setOutsDrillChecked] = useState(false)
-  const [outsDrillStreak, setOutsDrillStreak] = useState(0)
-  const safeOuts = Math.max(0, Math.min(20, Math.round(outs)))
+  const [outsDrillGuess, setOutsDrillGuess] = useState<number | null>(null)
+  const outsDrill = useDrillScore()
+  const safeOuts = Math.max(0, Math.min(OUTS_MAX, Math.round(outs)))
   const flopEquity = flopToRiverEquity(safeOuts)
   const turnEquity = turnToRiverEquity(safeOuts)
+  const flopToTurnEquity = safeOuts / 47
   const flopRule = Math.min(100, safeOuts * 4)
   const turnRule = Math.min(100, safeOuts * 2)
   const flopDelta = flopRule - flopEquity * 100
   const turnDelta = turnRule - turnEquity * 100
+  const flopCorrected = flopRuleCorrected(safeOuts)
+  const flopCorrectedDelta = flopCorrected - flopEquity * 100
   const outsDrillSpot = OUTS_DRILL_SPOTS[outsDrillIndex] ?? OUTS_DRILL_SPOTS[0]
   const outsDrillEquity = getOutsDrillEquity(outsDrillSpot)
   const outsDrillRule = getOutsDrillRule(outsDrillSpot)
-  const outsDrillDifference = Math.abs(outsDrillEquity * 100 - outsDrillGuess)
-  const outsDrillSolved = outsDrillDifference <= 2
+  const outsDrillDifference =
+    outsDrillGuess === null ? 0 : Math.abs(outsDrillEquity * 100 - outsDrillGuess)
+  const outsDrillVerdict = judgeDrillAnswer(outsDrillDifference, RULE_TOLERANCE_POINTS)
+  const outsDrillRuleIsOff =
+    Math.abs(outsDrillRule - outsDrillEquity * 100) > RULE_TOLERANCE_POINTS
 
   const heroActions = [
     { href: '#combo-guide', label: 'Шпаргалка' },
@@ -268,8 +358,11 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
   }
 
   function checkOutsDrill() {
-    setOutsDrillChecked(true)
-    setOutsDrillStreak((currentStreak) => (outsDrillSolved ? currentStreak + 1 : 0))
+    if (outsDrillGuess === null) {
+      return
+    }
+
+    outsDrill.check(outsDrillVerdict === 'hit')
   }
 
   function nextOutsDrillRound() {
@@ -277,11 +370,10 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
       (index) => index !== outsDrillIndex,
     )
     const nextIndex = nextOptions[Math.floor(Math.random() * nextOptions.length)] ?? 0
-    const nextSpot = OUTS_DRILL_SPOTS[nextIndex] ?? OUTS_DRILL_SPOTS[0]
 
     setOutsDrillIndex(nextIndex)
-    setOutsDrillGuess(getOutsDrillRule(nextSpot))
-    setOutsDrillChecked(false)
+    setOutsDrillGuess(null)
+    outsDrill.startNextRound()
   }
 
   return (
@@ -307,9 +399,21 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
             {formatInteger(analysis.rawComboCount)} комбо
           </p>
           <p className="focus-subtitle">
-            На борде сейчас <strong>{boardSummary}</strong>, поэтому живыми остаются{' '}
-            <strong>{formatInteger(analysis.liveComboCount)}</strong> комбо, а{' '}
-            <strong>{formatInteger(analysis.blockedComboCount)}</strong> уже умерли от блокеров.
+            {analysis.rawComboCount === 0 ? (
+              <>Диапазон пуст: выбери классы рук в матрице ниже.</>
+            ) : analysis.board.length === 0 ? (
+              <>
+                Борд пока пустой, поэтому живы все{' '}
+                <strong>{formatInteger(analysis.liveComboCount)}</strong> комбо: блокеров ещё нет.
+              </>
+            ) : (
+              <>
+                На борде сейчас <strong>{boardSummary}</strong>, поэтому живыми остаются{' '}
+                <strong>{formatInteger(analysis.liveComboCount)}</strong> комбо, а{' '}
+                <strong>{formatInteger(analysis.blockedComboCount)}</strong> уже умерли от
+                блокеров.
+              </>
+            )}
           </p>
           <div className="focus-metrics">
             <div>
@@ -387,7 +491,11 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                 <h3>×4 на флопе, ×2 на тёрне</h3>
                 <p>
                   Умножаешь ауты на <strong>4</strong> на флопе и на <strong>2</strong> на
-                  тёрне — получаешь equity до ривера с точностью ±2%.
+                  тёрне — получаешь грубую оценку equity до ривера. В пределах{' '}
+                  {RULE_TOLERANCE_POINTS} п.п. правило держится до{' '}
+                  <strong>{FLOP_RULE_LIMIT}</strong> аутов на флопе и до{' '}
+                  <strong>{TURN_RULE_LIMIT}</strong> на тёрне, дальше оно завышает флоп и
+                  занижает тёрн.
                 </p>
               </article>
             </div>
@@ -452,40 +560,69 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
             <div className="outs-output">
               <article className="result-card primary">
                 <p className="card-label">Флоп → ривер</p>
-                <h3>≈ {formatShare(flopRule / 100, displayMode, 10)}</h3>
+                <h3>{withApproxSign(formatShare(flopRule / 100, displayMode, 10))}</h3>
                 <p>
-                  Точно <strong>{formatShare(flopEquity, displayMode, 12)}</strong>. Правило
+                  {displayMode === 'fraction' ? (
+                    <>
+                      По правилу 4 × {safeOuts} = <strong>{formatInteger(flopRule)}%</strong>.{' '}
+                    </>
+                  ) : null}
+                  Точно <strong>{formatExactEquity(flopEquity, displayMode)}</strong>. Правило
                   держится {Math.abs(flopDelta) < 0.05
                     ? 'идеально'
-                    : `с погрешностью ~${formatPercent(Math.abs(flopDelta) / 100)}`}
+                    : `с погрешностью ~${formatSheetPercent(Math.abs(flopDelta) / 100)} п.п.`}
                   {flopDelta > 0 ? ' (приближение завышает)' : flopDelta < 0 ? ' (приближение занижает)' : ''}.
                 </p>
+                {safeOuts > 8 ? (
+                  <p>
+                    С поправкой на большое дро (вычесть ауты сверх восьми): 4 × {safeOuts} − (
+                    {safeOuts} − 8) = <strong>{formatInteger(flopCorrected)}%</strong>
+                    {Math.abs(flopCorrectedDelta) < 0.05
+                      ? ', без ошибки.'
+                      : `, ошибка ~${formatSheetPercent(Math.abs(flopCorrectedDelta) / 100)} п.п.`}
+                  </p>
+                ) : null}
               </article>
               <article className="result-card">
                 <p className="card-label">Тёрн → ривер</p>
-                <h3>≈ {formatShare(turnRule / 100, displayMode, 10)}</h3>
+                <h3>{withApproxSign(formatShare(turnRule / 100, displayMode, 10))}</h3>
                 <p>
-                  Точно <strong>{formatShare(turnEquity, displayMode, 12)}</strong>. Правило
+                  {displayMode === 'fraction' ? (
+                    <>
+                      По правилу 2 × {safeOuts} = <strong>{formatInteger(turnRule)}%</strong>.{' '}
+                    </>
+                  ) : null}
+                  Точно <strong>{formatExactEquity(turnEquity, displayMode)}</strong>. Правило
                   держится {Math.abs(turnDelta) < 0.05
                     ? 'идеально'
-                    : `с погрешностью ~${formatPercent(Math.abs(turnDelta) / 100)}`}
+                    : `с погрешностью ~${formatSheetPercent(Math.abs(turnDelta) / 100)} п.п.`}
                   {turnDelta > 0 ? ' (приближение завышает)' : turnDelta < 0 ? ' (приближение занижает)' : ''}.
                 </p>
               </article>
               <article className="result-card">
-                <p className="card-label">Pot odds, которые надо отбить</p>
+                <p className="card-label">Твоя equity до ривера</p>
                 <h3>{formatShare(flopEquity, displayMode, 12)}</h3>
                 <p>
-                  Чтобы колл был нулевым на флопе, тебе нужны <strong>pot odds</strong> не
-                  хуже этой цифры. Например, ставка <strong>1/2 банка</strong> даёт{' '}
-                  <strong>25%</strong> equity к колл-порогу.
+                  Колл выгоден, когда ставка просит меньше этой equity: ставка{' '}
+                  <strong>1/2 банка</strong> просит <strong>25%</strong>, ставка{' '}
+                  <strong>3/4 банка</strong> — <strong>30%</strong> (ставка / (банк + 2 ×
+                  ставка)). Это верно, только если за этот колл ты увидишь обе карты: олл-ин
+                  или чек-даун. Если колл только до тёрна, сравнивай со своей equity до
+                  тёрна:{' '}
+                  <strong>
+                    {formatEquation(`${safeOuts} / 47`, formatShare(flopToTurnEquity, displayMode, 12))}
+                  </strong>
+                  .
                 </p>
               </article>
             </div>
 
             <p className="outs-note">
               Формулы: флоп → ривер = 1 − C(47−outs, 2)/C(47, 2), тёрн → ривер = outs / 46.
-              Правило подводит при больших значениях (≥ 13 аутов) — там пересчитывай точно.
+              Правило держится в пределах {RULE_TOLERANCE_POINTS} п.п. до {FLOP_RULE_LIMIT} аутов
+              на флопе и до {TURN_RULE_LIMIT} на тёрне — дальше пересчитывай точно. Все ауты
+              считаются чистыми: если часть из них даёт сопернику руку сильнее, их надо
+              вычесть.
             </p>
 
             <div className="quick-drill-card combo-outs-drill">
@@ -513,38 +650,48 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                 </article>
                 <article className="result-card">
                   <p className="card-label">Серия</p>
-                  <h3>{formatInteger(outsDrillStreak)}</h3>
-                  <p>Попадание считается в пределах 2 п.п. от точной формулы.</p>
+                  <h3>{formatInteger(outsDrill.streak)}</h3>
+                  <p>
+                    Спот засчитывается один раз, с первой проверки, если ответ в пределах{' '}
+                    {RULE_TOLERANCE_POINTS} п.п. от точной формулы.
+                  </p>
                 </article>
               </div>
 
-              <div className="quick-drill-controls">
+              <form
+                className="quick-drill-controls"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  checkOutsDrill()
+                }}
+              >
                 <EditableNumberField
                   ariaLabel="Outs equity drill guess"
                   className="number-field compact-field"
+                  disabled={outsDrill.checked}
                   inputMax={100}
                   inputMin={0}
                   label="Твой ответ, %"
-                  onValueChange={(value) => {
-                    setOutsDrillGuess(value)
-                    if (outsDrillChecked) {
-                      setOutsDrillChecked(false)
-                    }
-                  }}
+                  onValueChange={setOutsDrillGuess}
+                  placeholder="впиши свой ответ"
                   sanitizeMax={100}
                   sanitizeMin={0}
                   value={outsDrillGuess}
                 />
 
                 <div className="quick-drill-actions">
-                  <button className="mode-chip active" onClick={checkOutsDrill} type="button">
+                  <button
+                    className="mode-chip active"
+                    disabled={outsDrillGuess === null || outsDrill.checked}
+                    type="submit"
+                  >
                     Проверить
                   </button>
                   <button className="mode-chip" onClick={nextOutsDrillRound} type="button">
                     Новый спот
                   </button>
                 </div>
-              </div>
+              </form>
 
               <p className="igor-summary">
                 Подсказка без спойлера:{' '}
@@ -559,21 +706,24 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                     через одну карту.
                   </>
                 )}
+                {outsDrillRuleIsOff
+                  ? ' Дро большое, правило здесь заметно промахивается: поправь его.'
+                  : ''}
               </p>
 
-              {outsDrillChecked ? (
+              {outsDrill.checked && outsDrillGuess !== null ? (
                 <article
                   className={
-                    outsDrillSolved
+                    outsDrillVerdict === 'hit'
                       ? 'result-card quick-drill-result success'
                       : 'result-card quick-drill-result'
                   }
                 >
-                  <p className="card-label">{outsDrillSolved ? 'Попал' : 'Мимо, но близко'}</p>
-                  <h3>{formatShare(outsDrillEquity, 'percent', 12)}</h3>
+                  <p className="card-label">{drillVerdictLabels[outsDrillVerdict]}</p>
+                  <h3>{formatPercent(outsDrillEquity)}</h3>
                   <p>
-                    Твой ответ: <strong>{formatShare(outsDrillGuess / 100, 'percent')}</strong>,
-                    ошибка около <strong>{formatDecimal(outsDrillDifference)} п.п.</strong>{' '}
+                    Твой ответ: <strong>{formatDecimal(outsDrillGuess)}%</strong>, ошибка около{' '}
+                    <strong>{formatDecimal(outsDrillDifference)} п.п.</strong>{' '}
                     Быстрое правило даёт <strong>{formatInteger(outsDrillRule)}%</strong>.
                   </p>
                   <div className="quick-drill-solution" aria-label="Решение по аутам">
@@ -583,8 +733,9 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                         <li>
                           На флопе до ривера две карты, поэтому сначала считаем шанс не
                           попасть: <strong>47 − {formatInteger(outsDrillSpot.outs)}</strong>{' '}
-                          на тёрне и <strong>46 − {formatInteger(outsDrillSpot.outs)}</strong>{' '}
-                          на ривере.
+                          из 47 карт на тёрне и{' '}
+                          <strong>46 − {formatInteger(outsDrillSpot.outs)}</strong> из 46 на
+                          ривере.
                         </li>
                         <li>
                           Вероятность промаха:{' '}
@@ -595,8 +746,8 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                           .
                         </li>
                         <li>
-                          Equity = 1 − промах ={' '}
-                          <strong>{formatShare(outsDrillEquity, 'percent', 12)}</strong>.
+                          Equity = 1 − промах {percentSign(outsDrillEquity)}{' '}
+                          <strong>{formatPercent(outsDrillEquity)}</strong>.
                           Правило 4/2 даёт ориентир{' '}
                           <strong>{formatInteger(outsDrillRule)}%</strong>.
                         </li>
@@ -615,8 +766,9 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                           .
                         </li>
                         <li>
-                          Точный ответ:{' '}
-                          <strong>{formatShare(outsDrillEquity, 'percent', 12)}</strong>.
+                          В процентах: {formatInteger(outsDrillSpot.outs)} / 46{' '}
+                          {percentSign(outsDrillEquity)}{' '}
+                          <strong>{formatPercent(outsDrillEquity)}</strong>.
                           Быстрое правило 2× даёт{' '}
                           <strong>{formatInteger(outsDrillRule)}%</strong>.
                         </li>
@@ -761,13 +913,30 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                   <h2>Из чего сделан диапазон на текущей улице</h2>
                 </div>
                 <p className="table-note">
-                  Готовые руки считаются по сильнейшей категории без пересечений. Дро и
-                  бекдоры могут пересекаться и считаются отдельно. На ривере дро пропадают
-                  — всё, что не собрало пару, уходит в пустые руки.
+                  Все доли считаются от живых комбо. Готовые руки идут по сильнейшей
+                  категории без пересечений. Рука, дро или бекдор засчитываются, только если
+                  в них участвуют карты из руки: пара, флеш или четыре к стриту на самом
+                  борде ничьи. Дро и бекдоры могут пересекаться друг с другом и с готовыми
+                  руками, поэтому их доли вместе могут быть больше 100%. На ривере дро
+                  пропадают — всё, что не собрало свою руку, уходит в пустые руки.
                 </p>
               </div>
 
-              {analysis.postflopReady ? (
+              {analysis.postflopReady && analysis.liveComboCount === 0 ? (
+                <article className="result-card">
+                  <p className="card-label">Нет живых комбо</p>
+                  <h3>
+                    {analysis.selectedCellCount === 0
+                      ? 'Диапазон пуст'
+                      : 'Весь диапазон заблокирован бордом'}
+                  </h3>
+                  <p>
+                    {analysis.selectedCellCount === 0
+                      ? 'Выбери классы рук в матрице или нажми один из пресетов — тогда здесь появится разбор по борду.'
+                      : 'Все комбо выбранных классов содержат карты борда, считать нечего. Убери карту борда или добавь классы.'}
+                  </p>
+                </article>
+              ) : analysis.postflopReady ? (
                 <div className="combo-breakdown">
                   <div className="combo-breakdown-group">
                     <h3 className="combo-breakdown-title">Готовые руки</h3>
@@ -790,10 +959,33 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                       </ul>
                     ) : (
                       <p className="combo-breakdown-empty">
-                        В диапазоне нет руки сильнее пары.
+                        Ни одно комбо не собрало на этом борде свою готовую руку: карты из
+                        руки не участвуют ни в паре, ни в чём старше.
                       </p>
                     )}
                   </div>
+
+                  {analysis.boardPlaySummary ? (
+                    <div className="combo-breakdown-group">
+                      <h3 className="combo-breakdown-title">Играет борд</h3>
+                      <ul className="combo-breakdown-list">
+                        <li className="combo-breakdown-row">
+                          <div className="combo-breakdown-header">
+                            <span className="combo-breakdown-name">
+                              {getMadeHandLabel(analysis.boardPlaySummary.category)} на борде,
+                              карты из руки ничего не добавляют
+                            </span>
+                            <span className="combo-breakdown-stats">
+                              <strong>{formatInteger(analysis.boardPlaySummary.count)}</strong>{' '}
+                              комбо ·{' '}
+                              {formatShare(analysis.boardPlaySummary.share, displayMode, 12)}
+                            </span>
+                          </div>
+                          <ComboExamples examples={analysis.boardPlaySummary.examples} />
+                        </li>
+                      </ul>
+                    </div>
+                  ) : null}
 
                   {analysis.street !== 'river' ? (
                     <div className="combo-breakdown-group">
@@ -859,8 +1051,8 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                           <div className="combo-breakdown-header">
                             <span className="combo-breakdown-name">
                               {analysis.street === 'river'
-                                ? 'Всё, что не дотянулось до пары'
-                                : 'Без пары, без дро и без бекдоров'}
+                                ? 'Всё, что не собрало свою пару или старше'
+                                : 'Без своей пары, без дро и без бекдоров'}
                             </span>
                             <span className="combo-breakdown-stats">
                               <strong>{formatInteger(analysis.emptySummary.count)}</strong>{' '}
@@ -873,7 +1065,8 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                       </ul>
                     ) : (
                       <p className="combo-breakdown-empty">
-                        Все живые комбо с чем-то зацепились — пустых рук нет.
+                        Каждое живое комбо что-то собрало, держит дро или бекдор либо играет
+                        борд — пустых рук нет.
                       </p>
                     )}
                   </div>

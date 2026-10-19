@@ -72,6 +72,12 @@ export type RangeAnalysis = {
   backdoorSummaries: CategorySummary<BackdoorCategory>[]
   blockedComboCount: number
   board: CardCode[]
+  /**
+   * Combos whose hole cards add nothing to a board that is already a straight, flush, full
+   * house, quads or straight flush: they have that hand, but only the board's own. They are
+   * neither a made hand of their own nor empty hands. `category` is the board's category.
+   */
+  boardPlaySummary: CategorySummary<MadeHandCategory> | null
   boardTexture: BoardTextureSummary | null
   drawSummaries: CategorySummary<DrawCategory>[]
   emptySummary: CategorySummary<EmptyCategory> | null
@@ -124,16 +130,29 @@ function makeCard(rank: RangeRank, suit: CardSuit) {
   return `${rank}${suit}` as CardCode
 }
 
+function isRangeRank(value: string | undefined): value is RangeRank {
+  return value !== undefined && (rangeRanks as readonly string[]).includes(value)
+}
+
+/**
+ * Accepts exactly the labels the range grid produces: "AA", "AKs", "T9o" - two ranks, the
+ * higher one first, and an s/o suffix on non-pairs only. Anything else throws instead of
+ * quietly becoming a different range.
+ */
 function parseCellLabel(label: string) {
-  const rankA = label[0] as RangeRank
-  const rankB = label[1] as RangeRank
+  const rankA = label[0]
+  const rankB = label[1]
   const suffix = label[2]
 
-  if (!rankA || !rankB) {
+  if (!isRangeRank(rankA) || !isRangeRank(rankB)) {
     throw new Error(`Invalid range cell label: ${label}`)
   }
 
   if (rankA === rankB) {
+    if (label.length !== 2) {
+      throw new Error(`Invalid range cell label: ${label}`)
+    }
+
     return {
       kind: 'pair' as const,
       rankA,
@@ -141,7 +160,11 @@ function parseCellLabel(label: string) {
     }
   }
 
-  if (suffix !== 's' && suffix !== 'o') {
+  if (
+    label.length !== 3 ||
+    (suffix !== 's' && suffix !== 'o') ||
+    getRankValue(rankA) < getRankValue(rankB)
+  ) {
     throw new Error(`Invalid range cell label: ${label}`)
   }
 
@@ -162,54 +185,77 @@ function countBy<TValue extends string | number>(items: TValue[]) {
   return counts
 }
 
+/** Rank values with the ace also counted as 1, so the wheel A-2-3-4-5 is a window like any other. */
+function withLowAce(values: Iterable<number>) {
+  const valueSet = new Set(values)
+
+  if (valueSet.has(14)) {
+    valueSet.add(1)
+  }
+
+  return valueSet
+}
+
+/** Top card of the best straight in `values` (the wheel counts as 5), or 0 when there is none. */
+function getStraightTop(values: number[]) {
+  const valueSet = withLowAce(values)
+
+  for (let top = 14; top >= 5; top -= 1) {
+    if ([0, 1, 2, 3, 4].every((offset) => valueSet.has(top - offset))) {
+      return top
+    }
+  }
+
+  return 0
+}
+
 function hasStraight(values: number[]) {
-  const uniqueValues = Array.from(new Set(values)).sort((left, right) => left - right)
-  const lowAwareValues = uniqueValues.includes(14) ? [1, ...uniqueValues] : uniqueValues
+  return getStraightTop(values) > 0
+}
 
-  let streak = 1
+/**
+ * Number of river ranks that give the hero a straight the board does not already have: a
+ * rank counts only when the best straight of hole + board + rank is higher than the best
+ * straight of board + rank. A board that is four to a straight is therefore no draw for a
+ * hand that does not use it.
+ */
+function countHeroStraightOuts(allValues: number[], boardValues: number[]) {
+  let outs = 0
 
-  for (let index = 1; index < lowAwareValues.length; index += 1) {
-    const previous = lowAwareValues[index - 1]
-    const current = lowAwareValues[index]
-
-    if (current === previous + 1) {
-      streak += 1
-      if (streak >= 5) {
-        return true
-      }
-    } else if (current !== previous) {
-      streak = 1
+  for (let rank = 2; rank <= 14; rank += 1) {
+    if (getStraightTop([...allValues, rank]) > getStraightTop([...boardValues, rank])) {
+      outs += 1
     }
   }
 
-  return false
+  return outs
 }
 
-function getStraightDrawCompleters(values: number[]) {
-  const uniqueValues = Array.from(new Set(values))
-  const lowAwareValues = uniqueValues.includes(14) ? [1, ...uniqueValues] : uniqueValues
-  const valueSet = new Set(lowAwareValues)
-  const completers = new Set<number>()
-
-  for (let start = 1; start <= 10; start += 1) {
-    const windowValues = [start, start + 1, start + 2, start + 3, start + 4]
-    const missingValues = windowValues.filter((value) => !valueSet.has(value))
-
-    if (missingValues.length === 1) {
-      completers.add(missingValues[0])
-    }
-  }
-
-  return completers
+const madeHandStrength: Record<MadeHandCategory, number> = {
+  high_card: 0,
+  pair: 1,
+  two_pair: 2,
+  trips: 3,
+  straight: 4,
+  flush: 5,
+  full_house: 6,
+  quads: 7,
+  straight_flush: 8,
 }
 
-function hasOpenEndedStraightDraw(values: number[]) {
-  return getStraightDrawCompleters(values).size >= 2
-}
-
-function hasGutshot(values: number[]) {
-  return getStraightDrawCompleters(values).size === 1
-}
+/**
+ * Board categories that every hand shares. A hand that adds nothing to them still has the
+ * hand, so it is reported as playing the board instead of being thrown into the empty hands.
+ * A board pair, two pair or trips is not here: a hand that adds nothing to those has no hand
+ * of its own, and it is counted as empty when it has no draw either.
+ */
+const boardPlayCategories: ReadonlySet<MadeHandCategory> = new Set([
+  'straight_flush',
+  'quads',
+  'full_house',
+  'flush',
+  'straight',
+])
 
 function getMadeHandCategory(cards: CardCode[]): MadeHandCategory {
   const ranks = cards.map((card) => card[0] as RangeRank)
@@ -259,8 +305,87 @@ function getMadeHandCategory(cards: CardCode[]): MadeHandCategory {
   return 'high_card'
 }
 
-function getDrawFlags(cards: CardCode[], boardLength: number) {
-  if (boardLength < 3 || boardLength >= 5) {
+/**
+ * What a made hand is built from, so a hand can be told apart from the board's own hand of
+ * the same category: the rank of the pair, trips or quads, the two pair ranks, trips and
+ * pair of a full house, the top straight card, or the five flush cards. Kickers are left out.
+ */
+function getMadeHandSignature(cards: CardCode[], category: MadeHandCategory): number[] {
+  const values = cards.map((card) => getRankValue(card[0] as RangeRank))
+  const rankGroups = Array.from(countBy(values).entries())
+  const ranksWithAtLeast = (count: number) =>
+    rankGroups
+      .filter(([, groupSize]) => groupSize >= count)
+      .map(([value]) => value)
+      .sort((left, right) => right - left)
+  const flushSuit = Array.from(countBy(cards.map((card) => card[1] as CardSuit)).entries()).find(
+    ([, count]) => count >= 5,
+  )?.[0]
+  const flushValues = cards
+    .filter((card) => card[1] === flushSuit)
+    .map((card) => getRankValue(card[0] as RangeRank))
+    .sort((left, right) => right - left)
+
+  switch (category) {
+    case 'straight_flush':
+      return [getStraightTop(flushValues)]
+    case 'quads':
+      return ranksWithAtLeast(4).slice(0, 1)
+    case 'full_house': {
+      const [trips] = ranksWithAtLeast(3)
+
+      return [trips, ranksWithAtLeast(2).find((value) => value !== trips) ?? 0]
+    }
+    case 'flush':
+      return flushValues.slice(0, 5)
+    case 'straight':
+      return [getStraightTop(values)]
+    case 'trips':
+      return ranksWithAtLeast(3).slice(0, 1)
+    case 'two_pair':
+      return ranksWithAtLeast(2).slice(0, 2)
+    case 'pair':
+      return ranksWithAtLeast(2).slice(0, 1)
+    case 'high_card':
+      return []
+  }
+}
+
+type MadeHandProfile = { category: MadeHandCategory; signature: number[] }
+
+function getMadeHandProfile(cards: CardCode[]): MadeHandProfile {
+  const category = getMadeHandCategory(cards)
+
+  return { category, signature: getMadeHandSignature(cards, category) }
+}
+
+/**
+ * A combo owns a made hand only when its hole cards raise the board's category, or build a
+ * different hand of the same category (pocket queens on a K-K-8-8 board, an ace-high
+ * straight over a nine-high board straight). A hand that only repeats the board's pair,
+ * trips, straight or flush is not the combo's own.
+ */
+function ownsMadeHand(handProfile: MadeHandProfile, boardProfile: MadeHandProfile) {
+  const handStrength = madeHandStrength[handProfile.category]
+  const boardStrength = madeHandStrength[boardProfile.category]
+
+  if (handStrength !== boardStrength) {
+    return handStrength > boardStrength
+  }
+
+  return (
+    handProfile.signature.length !== boardProfile.signature.length ||
+    handProfile.signature.some((value, index) => value !== boardProfile.signature[index])
+  )
+}
+
+/**
+ * Flush draw and straight draws of the hole cards on a flop or turn. A flush draw needs a
+ * hole card in the four-card suit, and a straight out has to be one the hole cards make: a
+ * four-flush or four-to-a-straight on the board is nobody's draw by itself.
+ */
+function getDrawFlags(hole: CardCode[], board: CardCode[]) {
+  if (board.length < 3 || board.length >= 5) {
     return {
       combo_draw: false,
       flush_draw: false,
@@ -269,15 +394,17 @@ function getDrawFlags(cards: CardCode[], boardLength: number) {
     }
   }
 
-  const ranks = cards.map((card) => card[0] as RangeRank)
-  const suits = cards.map((card) => card[1] as CardSuit)
-  const suitCounts = Array.from(countBy(suits).values())
-  const values = ranks.map(getRankValue)
-  const alreadyMadeStraight = hasStraight(values)
-  const alreadyMadeFlush = suitCounts.some((count) => count >= 5)
-  const flushDraw = !alreadyMadeFlush && suitCounts.some((count) => count === 4)
-  const oesd = !alreadyMadeStraight && hasOpenEndedStraightDraw(values)
-  const gutshot = !alreadyMadeStraight && !oesd && hasGutshot(values)
+  const cards = [...hole, ...board]
+  const holeSuits = new Set(hole.map((card) => card[1] as CardSuit))
+  const suitCounts = Array.from(countBy(cards.map((card) => card[1] as CardSuit)).entries())
+  const values = cards.map((card) => getRankValue(card[0] as RangeRank))
+  const boardValues = board.map((card) => getRankValue(card[0] as RangeRank))
+  const alreadyMadeFlush = suitCounts.some(([, count]) => count >= 5)
+  const flushDraw =
+    !alreadyMadeFlush && suitCounts.some(([suit, count]) => count === 4 && holeSuits.has(suit))
+  const straightOuts = hasStraight(values) ? 0 : countHeroStraightOuts(values, boardValues)
+  const oesd = straightOuts >= 2
+  const gutshot = straightOuts === 1
 
   return {
     combo_draw: flushDraw && (oesd || gutshot),
@@ -287,36 +414,38 @@ function getDrawFlags(cards: CardCode[], boardLength: number) {
   }
 }
 
-function getBackdoorFlags(cards: CardCode[], boardLength: number) {
-  if (boardLength !== 3) {
+/**
+ * Backdoors of the hole cards on a flop. Both need a hole card: a monotone flop or three
+ * connected board cards are not a backdoor for a hand that has nothing to do with them.
+ * A straight backdoor is a five-rank window holding exactly three of the hand's ranks, one
+ * of them a hole card (four in a window is a real draw, not a backdoor).
+ */
+function getBackdoorFlags(hole: CardCode[], board: CardCode[]) {
+  if (board.length !== 3) {
     return { backdoor_flush: false, backdoor_straight: false }
   }
 
-  const ranks = cards.map((card) => card[0] as RangeRank)
-  const suits = cards.map((card) => card[1] as CardSuit)
-  const suitCounts = Array.from(countBy(suits).values())
-  const values = ranks.map(getRankValue)
+  const cards = [...hole, ...board]
+  const backdoorFlush = cardSuits.some(
+    (suit) =>
+      hole.some((card) => card[1] === suit) &&
+      cards.filter((card) => card[1] === suit).length === 3,
+  )
 
-  const maxSuit = Math.max(0, ...suitCounts)
-  const backdoorFlush = maxSuit === 3
+  const handValues = withLowAce(cards.map((card) => getRankValue(card[0] as RangeRank)))
+  const holeValues = withLowAce(hole.map((card) => getRankValue(card[0] as RangeRank)))
+  let backdoorStraight = false
 
-  const backdoorStraight = (() => {
-    const unique = Array.from(new Set(values)).sort((left, right) => left - right)
-    if (unique.length < 3) {
-      return false
+  for (let low = 1; low <= 10; low += 1) {
+    const window = [low, low + 1, low + 2, low + 3, low + 4]
+
+    if (
+      window.filter((value) => handValues.has(value)).length === 3 &&
+      window.some((value) => holeValues.has(value))
+    ) {
+      backdoorStraight = true
     }
-
-    const expanded = unique.includes(14) ? [...unique, 1] : unique
-    const sorted = Array.from(new Set(expanded)).sort((left, right) => left - right)
-
-    for (let index = 0; index <= sorted.length - 3; index += 1) {
-      if (sorted[index + 2] - sorted[index] <= 4) {
-        return true
-      }
-    }
-
-    return false
-  })()
+  }
 
   return {
     backdoor_flush: backdoorFlush,
@@ -338,7 +467,7 @@ function sumComboWeights<TCombo extends { weight?: number }>(combos: TCombo[]) {
 
 function getRangeSelectionEntries(selection: string[] | RangeSelectionWeights) {
   if (Array.isArray(selection)) {
-    return selection.map((label) => [label, 1] as const)
+    return Array.from(new Set(selection)).map((label) => [label, 1] as const)
   }
 
   return Object.entries(selection)
@@ -416,6 +545,13 @@ function describePairTexture(board: CardCode[]): BoardTextureTag {
     (left, right) => right - left,
   )
 
+  if ((rankCounts[0] ?? 0) >= 4) {
+    return {
+      description: 'На борде каре: у всех оно уже есть, различаются только кикеры.',
+      label: 'каре на борде',
+    }
+  }
+
   if ((rankCounts[0] ?? 0) >= 3) {
     return {
       description: 'На борде уже три карты одного достоинства, диапазоны резко поляризуются по кикерам.',
@@ -444,19 +580,32 @@ function describePairTexture(board: CardCode[]): BoardTextureTag {
 }
 
 function describeConnectivity(board: CardCode[]): BoardTextureTag {
-  const values = Array.from(
-    new Set(board.map((card) => getRankValue(card[0] as RangeRank))),
-  ).sort((left, right) => left - right)
-  const span = (values[values.length - 1] ?? 0) - (values[0] ?? 0)
+  const values = withLowAce(board.map((card) => getRankValue(card[0] as RangeRank)))
+  // Most distinct board ranks that fit into `width` consecutive ranks; the ace also sits below the deuce.
+  const mostWithin = (width: number) => {
+    let most = 0
 
-  if (values.length >= 3 && span <= 4) {
+    for (let low = 1; low <= 14; low += 1) {
+      let inWindow = 0
+
+      for (let value = low; value < low + width; value += 1) {
+        inWindow += values.has(value) ? 1 : 0
+      }
+
+      most = Math.max(most, inWindow)
+    }
+
+    return most
+  }
+
+  if (mostWithin(5) >= 3) {
     return {
       description: 'Карты стоят близко друг к другу, поэтому straight draw-ветки очень живые.',
       label: 'связный',
     }
   }
 
-  if (values.length >= 3 && span <= 7) {
+  if (mostWithin(8) >= 3) {
     return {
       description: 'Есть средняя связность: часть стрит-дро появляется, но не массово.',
       label: 'полусвязный',
@@ -820,12 +969,19 @@ export function expandWeightedRangeSelection(selection: string[] | RangeSelectio
   )
 }
 
+const deckCards: ReadonlySet<string> = new Set(getCardOptions())
+
 export function analyzeRange(
   selectedCells: string[] | RangeSelectionWeights,
   boardSlots: ReadonlyArray<CardCode | ''>,
 ) {
   const board = boardSlots.filter((card): card is CardCode => card !== '')
   const boardSet = new Set(board)
+
+  if (board.length > 5 || boardSet.size !== board.length || board.some((card) => !deckCards.has(card))) {
+    throw new Error(`Invalid board: ${board.join(' ')}`)
+  }
+
   const rawCombos = expandWeightedRangeSelection(selectedCells)
   const liveCombos = rawCombos.filter(
     (combo) => !combo.cards.some((card) => boardSet.has(card)),
@@ -840,17 +996,22 @@ export function analyzeRange(
           ? 'flop'
           : 'preflop'
 
+  // Everything below is about the hole cards: what the board alone already gives every combo
+  // (its pair, its flush, its four to a straight) is nobody's hand, draw or backdoor.
+  const boardProfile = board.length >= 3 ? getMadeHandProfile(board) : null
   const combosWithHands =
-    board.length >= 3
+    boardProfile !== null
       ? liveCombos.map((combo) => {
-          const allCards = [...combo.cards, ...board]
-          const drawFlags = getDrawFlags(allCards, board.length)
-          const backdoorFlags = getBackdoorFlags(allCards, board.length)
-          const madeHand = getMadeHandCategory(allCards)
+          const drawFlags = getDrawFlags(combo.cards, board)
+          const backdoorFlags = getBackdoorFlags(combo.cards, board)
+          const handProfile = getMadeHandProfile([...combo.cards, ...board])
+          const ownsHand = ownsMadeHand(handProfile, boardProfile)
+          const madeHand: MadeHandCategory = ownsHand ? handProfile.category : 'high_card'
+          const playsBoard = !ownsHand && boardPlayCategories.has(boardProfile.category)
           const hasAnyDraw =
             drawFlags.combo_draw || drawFlags.flush_draw || drawFlags.oesd || drawFlags.gutshot
           const hasAnyBackdoor = backdoorFlags.backdoor_flush || backdoorFlags.backdoor_straight
-          const isAir = madeHand === 'high_card' && !hasAnyDraw && !hasAnyBackdoor
+          const isAir = madeHand === 'high_card' && !playsBoard && !hasAnyDraw && !hasAnyBackdoor
 
           return {
             ...combo,
@@ -858,12 +1019,15 @@ export function analyzeRange(
             drawFlags,
             isAir,
             madeHand,
+            playsBoard,
           }
         })
       : []
-  const madeCombos = combosWithHands.filter((combo) => combo.madeHand !== 'high_card')
   const airCombos = combosWithHands.filter((combo) => combo.isAir)
+  const boardPlayCombos = combosWithHands.filter((combo) => combo.playsBoard)
   const emptyWeight = sumComboWeights(airCombos)
+  const boardPlayWeight = sumComboWeights(boardPlayCombos)
+  // One denominator for every row of the breakdown: all live combos.
   const totalPostflopWeight = sumComboWeights(combosWithHands)
 
   const emptySummary: CategorySummary<EmptyCategory> | null =
@@ -876,6 +1040,16 @@ export function analyzeRange(
         }
       : null
 
+  const boardPlaySummary: CategorySummary<MadeHandCategory> | null =
+    boardProfile !== null && boardPlayWeight > 0
+      ? {
+          category: boardProfile.category,
+          count: boardPlayWeight,
+          examples: boardPlayCombos.slice(0, 3).map((combo) => combo.combo),
+          share: totalPostflopWeight === 0 ? 0 : boardPlayWeight / totalPostflopWeight,
+        }
+      : null
+
   return {
     backdoorSummaries:
       board.length === 3
@@ -885,6 +1059,7 @@ export function analyzeRange(
         : [],
     blockedComboCount: rawCombos.length - liveCombos.length,
     board,
+    boardPlaySummary,
     boardTexture: describeBoardTexture(board, combosWithHands),
     drawSummaries:
       board.length >= 3
@@ -896,7 +1071,7 @@ export function analyzeRange(
     liveComboCount: liveCombos.length,
     madeHandSummaries:
       board.length >= 3
-        ? summarizeCategories(madeHandOrder, madeCombos, (combo) => [combo.madeHand])
+        ? summarizeCategories(madeHandOrder, combosWithHands, (combo) => [combo.madeHand])
         : [],
     postflopReady: board.length >= 3,
     rawComboCount: rawCombos.length,
