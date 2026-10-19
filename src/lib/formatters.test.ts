@@ -143,6 +143,43 @@ describe('formatShare', () => {
   })
 })
 
+describe('a fraction with a denominator of a thousand or more (NEW-4)', () => {
+  // The ru-RU integer format puts a no-break space in 1176, which turns "1/1176" into
+  // "1/1 176", two numbers to the eye. Inside a fraction the digits stay together.
+  it('prints 1/1176 and 1/1081 as one denominator, in fraction mode', () => {
+    expect(formatShare(1 / 1176, 'fraction', 12)).toBe('1/1176')
+    expect(formatShare(1 / 1081, 'fraction', 12)).toBe('1/1081')
+    expect(formatShare(1 / 1000, 'fraction', 12)).toBe('1/1000')
+    expect(formatFraction(1 / 1176, 12)).toBe('1/1176')
+  })
+
+  it('keeps numerator and denominator whole when both reach four digits', () => {
+    expect(formatShare(1175 / 1176, 'fraction', 12)).toBe('1175/1176')
+    expect(formatFractionOf({ numerator: 1175, denominator: 1176 }, true)).toBe('≈ 1175/1176')
+    expect(formatFractionOf({ numerator: 1, denominator: 1176 }, false)).toBe('1/1176')
+  })
+
+  it('leaves no group separator inside any fraction, bet label or ratio', () => {
+    const printed = [
+      formatShare(1 / 1176, 'fraction', 12),
+      formatShare(1 / 3000, 'fraction', 12),
+      formatBetLabel(1 / 1500, 'fraction'),
+      formatRatio(1.5, 1500),
+    ]
+
+    for (const text of printed) {
+      expect(text).not.toContain(NBSP)
+    }
+    expect(formatBetLabel(1 / 1500, 'fraction')).toBe('1/1500 банка')
+    expect(formatRatio(1.5, 1500)).toBe('1:1000')
+  })
+
+  it('still groups a whole number, which is not a fraction', () => {
+    expect(formatFractionOf({ numerator: 1234, denominator: 1 }, false)).toBe(`1${NBSP}234`)
+    expect(formatInteger(1176)).toBe(`1${NBSP}176`)
+  })
+})
+
 describe('formatFractionOf', () => {
   it('prints a worked-out fraction, marked when it stands in for another value', () => {
     expect(formatFractionOf({ numerator: 3, denominator: 11 }, false)).toBe('3/11')

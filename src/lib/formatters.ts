@@ -21,6 +21,15 @@ const integerFormatter = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 0,
 })
 
+/**
+ * A number inside a fraction or a ratio. The ru-RU integer format puts a no-break space in
+ * 1176, and "1/1 176" reads as two numbers, so the digits of a fraction stay together.
+ */
+const fractionPartFormatter = new Intl.NumberFormat('ru-RU', {
+  maximumFractionDigits: 0,
+  useGrouping: false,
+})
+
 /** A value that rounds to zero must print as 0, never as the "-0" Intl gives for -0.001. */
 function withoutNegativeZero(value: number, digits: number) {
   const scale = 10 ** digits
@@ -51,7 +60,7 @@ export function formatFractionOf(fraction: Fraction, approximate: boolean) {
     return `${prefix}${integerFormatter.format(fraction.numerator)}`
   }
 
-  return `${prefix}${integerFormatter.format(fraction.numerator)}/${integerFormatter.format(
+  return `${prefix}${fractionPartFormatter.format(fraction.numerator)}/${fractionPartFormatter.format(
     fraction.denominator,
   )}`
 }
@@ -129,7 +138,7 @@ export function formatBetLabel(value: number, mode: DisplayMode) {
     return `${prefix}${wholePots} ${pluralizeRu(fraction.numerator, ['банк', 'банка', 'банков'])}`
   }
 
-  return `${prefix}${integerFormatter.format(fraction.numerator)}/${integerFormatter.format(
+  return `${prefix}${fractionPartFormatter.format(fraction.numerator)}/${fractionPartFormatter.format(
     fraction.denominator,
   )} банка`
 }
@@ -158,7 +167,7 @@ export function formatRatio(left: number, right: number, approximate = false) {
   const ratio = approximateFraction(left / right, 10)
   const prefix = approximate || !isExactFraction(left / right, ratio) ? APPROXIMATE_PREFIX : ''
 
-  return `${prefix}${integerFormatter.format(ratio.numerator)}:${integerFormatter.format(
+  return `${prefix}${fractionPartFormatter.format(ratio.numerator)}:${fractionPartFormatter.format(
     ratio.denominator,
   )}`
 }

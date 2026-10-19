@@ -14,8 +14,10 @@ import { analyzeRange, getRangeGrid, type CardCode } from './combinatorics'
 //   flush draw    no flush yet, exactly four cards of a suit, at least one of them a hole card
 //   straight draw no straight yet; a rank is an out when the best straight of hole + board + rank
 //                 is higher than the best straight of board + rank (2+ outs oesd, 1 gutshot)
-//   backdoors     flop only. Flush: exactly three of a suit, one a hole card. Straight: a 5-rank
-//                 window (ace low or high) holding exactly three of the hand's ranks, one a hole rank
+//   backdoors     flop only. Flush: exactly three of a suit, one a hole card. Straight: found by
+//                 playing every two-card runout (see backdoorStraight): two new ranks that fill a
+//                 5-rank window (ace low or high), a hole rank in that window that is not on the
+//                 board, and a straight for the hand that beats the board's own with the same two cards
 const RANK_CHARS = '23456789TJQKA'
 const SUIT_CHARS = 'shdc'
 const DECK: string[] = []
@@ -181,31 +183,104 @@ function drawFlags(hole: string[], boardCards: string[]) {
   return { flush, gutshot: outs === 1, oesd: outs >= 2 }
 }
 
+// ---- straights on rank masks: bit v is rank value v (2..14), bit 1 is the ace played low ----
+const rankBits = (cards: string[]) =>
+  cards.reduce((mask, card) => {
+    const v = value(card)
+
+    return mask | (1 << v) | (v === 14 ? 1 << 1 : 0)
+  }, 0)
+
+/** Top card of the best straight in a rank mask (the wheel counts as 5), 0 for none. */
+function topOfMask(mask: number) {
+  for (let low = 10; low >= 1; low -= 1) {
+    const window = 0b11111 << low
+
+    if ((mask & window) === window) return low + 4
+  }
+
+  return 0
+}
+
+const WINDOW_MASKS = Array.from({ length: 10 }, (_, index) => 0b11111 << (index + 1))
+
+function liveCards(hole: string[], boardCards: string[]) {
+  const dead = new Set([...hole, ...boardCards])
+
+  return DECK.filter((card) => !dead.has(card))
+}
+
+/**
+ * A straight backdoor on the flop, found by playing out every real two-card runout. A runout
+ * counts when
+ *   - its two cards are of two NEW ranks and together fill a 5-rank window (ace low or high)
+ *     of which the hand held exactly the other three,
+ *   - a hole rank of that window is not on the board (the hole cards take part in it), and
+ *   - the hand's best straight with the runout is higher than the board's own best straight
+ *     with the same two cards (the hole cards beat what the board makes by itself).
+ */
+function backdoorStraight(hole: string[], boardCards: string[]) {
+  if (boardCards.length !== 3) return false
+
+  const live = liveCards(hole, boardCards)
+  const holeMask = rankBits(hole)
+  const boardMask = rankBits(boardCards)
+  const knownMask = holeMask | boardMask
+  const known = new Set([...hole, ...boardCards].map(value))
+
+  for (let first = 0; first < live.length; first += 1) {
+    for (let second = first + 1; second < live.length; second += 1) {
+      const a = value(live[first])
+      const b = value(live[second])
+
+      if (a === b || known.has(a) || known.has(b)) continue
+
+      const aBits = rankBits([live[first]])
+      const bBits = rankBits([live[second]])
+      const handMask = knownMask | aBits | bBits
+      const board = boardMask | aBits | bBits
+      const fills = WINDOW_MASKS.some(
+        (window) =>
+          (handMask & window) === window &&
+          (aBits & window) !== 0 &&
+          (bBits & window) !== 0 &&
+          (holeMask & ~boardMask & window) !== 0,
+      )
+
+      if (fills && topOfMask(handMask) > topOfMask(board)) return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * The plain meaning of "needs both cards", with no windows: the hand has no straight and no
+ * single card gives it a straight above the board's own, but some two cards do.
+ */
+function plainRunnerRunner(hole: string[], boardCards: string[]) {
+  const live = liveCards(hole, boardCards)
+  const holeMask = rankBits(hole)
+  const boardMask = rankBits(boardCards)
+  const raises = (extra: number) => topOfMask(holeMask | boardMask | extra) > topOfMask(boardMask | extra)
+
+  if (raises(0)) return { oneCard: true, twoCards: true }
+
+  const oneCard = live.some((card) => raises(rankBits([card])))
+  const twoCards = live.some((first, index) =>
+    live.slice(index + 1).some((second) => raises(rankBits([first]) | rankBits([second]))),
+  )
+
+  return { oneCard, twoCards }
+}
+
 function backdoorFlags(hole: string[], boardCards: string[]) {
   if (boardCards.length !== 3) return { flush: false, straight: false }
 
   const all = [...hole, ...boardCards]
   const flush = [...SUIT_CHARS].some((suit) => suitCount(all, suit) === 3 && suitCount(hole, suit) >= 1)
-  const present = new Set(all.map(value))
-  const fromHole = new Set(hole.map(value))
 
-  if (present.has(14)) present.add(1)
-  if (fromHole.has(14)) fromHole.add(1)
-
-  let straight = false
-
-  for (let low = 1; low <= 10; low += 1) {
-    const window = [low, low + 1, low + 2, low + 3, low + 4]
-
-    if (
-      window.filter((v) => present.has(v)).length === 3 &&
-      window.some((v) => fromHole.has(v))
-    ) {
-      straight = true
-    }
-  }
-
-  return { flush, straight }
+  return { flush, straight: backdoorStraight(hole, boardCards) }
 }
 
 const PLAYED_BY_EVERYBODY = new Set(['straight', 'flush', 'full_house', 'quads', 'straight_flush'])
@@ -329,6 +404,13 @@ const FIXED_BOARDS: string[][] = [
   ['Ts', 'Js', 'Qs', 'Ks', '2d'],
   ['2s', '3s', '4s', '5s', '9d'],
   ['Kh', 'Kd', '8c', '8s', '5d'],
+  // Connected flops, where the straight backdoor rule matters (NEW-1).
+  ['Qh', 'Jd', 'Tc'],
+  ['5h', '6d', '7c'],
+  ['2s', '3s', '4s'],
+  ['Qs', 'Ks', 'As'],
+  ['As', '4d', '5c'],
+  ['8h', 'Td', 'Qc'],
 ]
 
 function randomBoards() {
@@ -368,6 +450,89 @@ describe('analyzeRange against a brute-force evaluator', () => {
     'matches on every class for board %s',
     (_name, boardCards) => {
       expect(libraryBreakdown([...boardCards])).toEqual(oracleBreakdown([...boardCards]))
+    },
+    120_000,
+  )
+})
+
+const CONNECTED_FLOPS: string[][] = [
+  ['9h', 'Td', 'Jc'],
+  ['Qh', 'Jd', 'Tc'],
+  ['5h', '6d', '7c'],
+  ['2s', '3s', '4s'],
+  ['Qs', 'Ks', 'As'],
+  ['As', '4d', '5c'],
+  ['8h', 'Td', 'Qc'],
+  ['9h', '9d', '4c'],
+  ['Ah', 'Kd', '7c'],
+]
+
+describe('straight backdoor against the two-card runouts (NEW-1)', () => {
+  it.each(CONNECTED_FLOPS.map((cards) => [cards.join(' '), cards] as const))(
+    'agrees class by class on flop %s',
+    (_name, boardCards) => {
+      const dead = new Set(boardCards)
+      const expected = new Map<string, number>()
+
+      for (const combo of allCombos) {
+        if (combo.cards.some((card) => dead.has(card))) continue
+
+        expected.set(
+          combo.label,
+          (expected.get(combo.label) ?? 0) + (backdoorStraight([...combo.cards], boardCards) ? 1 : 0),
+        )
+      }
+
+      const slots = [...boardCards, '', '', '', '', ''].slice(0, 5) as Array<CardCode | ''>
+
+      for (const label of allLabels) {
+        const analysis = analyzeRange([label], slots)
+        const found =
+          analysis.backdoorSummaries.find((summary) => summary.category === 'backdoor_straight')
+            ?.count ?? 0
+
+        expect(found, `${label} on ${boardCards.join(' ')}`).toBe(expected.get(label) ?? 0)
+      }
+    },
+    120_000,
+  )
+
+  // The expected counts of pure runner-runner combos (no straight, no one-card draw, two cards
+  // make the straight) come from a separate C brute force, outside the repo, that played all
+  // 1081 runouts of every live combo on all 22 100 flops; they are not computed in this file.
+  it.each([
+    ['9h Td Jc', ['9h', 'Td', 'Jc'], 122],
+    ['Qh Jd Tc', ['Qh', 'Jd', 'Tc'], 0],
+    ['5h 6d 7c', ['5h', '6d', '7c'], 122],
+    ['2s 3s 4s', ['2s', '3s', '4s'], 138],
+    ['Qs Ks As', ['Qs', 'Ks', 'As'], 96],
+  ] as const)(
+    'the window rule is the plain runner-runner meaning wherever no single card helps (flop %s)',
+    (_name, boardCards, expectedPure) => {
+      const board: string[] = [...boardCards]
+      const dead = new Set<string>(board)
+      let pure = 0
+
+      for (const combo of allCombos) {
+        if (combo.cards.some((card) => dead.has(card))) continue
+
+        const hole = [...combo.cards]
+        const plain = plainRunnerRunner(hole, board)
+
+        // A combo with no straight and no one-card draw is a backdoor exactly when two cards
+        // can make the straight. A combo with a real draw may carry the flag as an overlap, but
+        // only if two cards really can raise its straight.
+        if (!plain.oneCard) {
+          expect(backdoorStraight(hole, board), `${hole.join('')} on ${board.join(' ')}`).toBe(
+            plain.twoCards,
+          )
+          pure += plain.twoCards ? 1 : 0
+        } else if (backdoorStraight(hole, board)) {
+          expect(plain.twoCards, `${hole.join('')} on ${board.join(' ')}`).toBe(true)
+        }
+      }
+
+      expect(pure).toBe(expectedPure)
     },
     120_000,
   )

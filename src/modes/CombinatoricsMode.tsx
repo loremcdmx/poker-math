@@ -602,7 +602,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                 </p>
               </article>
               <article className="result-card">
-                <p className="card-label">Твоя equity до ривера</p>
+                <p className="card-label">Твоя equity с флопа до ривера (две карты)</p>
                 <h3>{formatShare(flopEquity, displayMode, 12)}</h3>
                 <p>
                   Колл выгоден, когда ставка просит меньше этой equity: ставка{' '}
@@ -708,7 +708,9 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                   </>
                 )}
                 {outsDrillRuleIsOff
-                  ? ' Дро большое, правило здесь заметно промахивается: поправь его.'
+                  ? outsDrillSpot.street === 'flop'
+                    ? ' Дро большое, правило здесь заметно промахивается: поправь его.'
+                    : ' Дро большое, правило здесь заметно промахивается: посчитай точно.'
                   : ''}
               </p>
 
@@ -917,9 +919,11 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                   Все доли считаются от живых комбо. Готовые руки идут по сильнейшей
                   категории без пересечений. Рука, дро или бекдор засчитываются, только если
                   в них участвуют карты из руки: пара, флеш или четыре к стриту на самом
-                  борде ничьи. Дро и бекдоры могут пересекаться друг с другом и с готовыми
-                  руками, поэтому их доли вместе могут быть больше 100%. На ривере дро
-                  пропадают — всё, что не собрало свою руку, уходит в пустые руки.
+                  борде никому не засчитываются. Дро и бекдоры могут пересекаться друг с
+                  другом и с готовыми руками, поэтому их доли вместе могут быть больше 100%.
+                  На ривере дро пропадают: всё, что не собрало свою руку, уходит в пустые
+                  руки, а если стрит, флеш, фулл-хаус или каре уже на борде, то в «Играет
+                  борд».
                 </p>
               </div>
 
@@ -973,8 +977,10 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                         <li className="combo-breakdown-row">
                           <div className="combo-breakdown-header">
                             <span className="combo-breakdown-name">
-                              {getMadeHandLabel(analysis.boardPlaySummary.category)} на борде,
-                              карты из руки ничего не добавляют
+                              {getMadeHandLabel(analysis.boardPlaySummary.category)} на борде,{' '}
+                              {analysis.boardPlaySummary.category === 'quads'
+                                ? 'кикер не учитывается'
+                                : 'карты из руки ничего не добавляют'}
                             </span>
                             <span className="combo-breakdown-stats">
                               <strong>{formatInteger(analysis.boardPlaySummary.count)}</strong>{' '}
@@ -1053,7 +1059,9 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                             <span className="combo-breakdown-name">
                               {analysis.street === 'river'
                                 ? 'Всё, что не собрало свою пару или старше'
-                                : 'Без своей пары, без дро и без бекдоров'}
+                                : analysis.street === 'flop'
+                                  ? 'Без своей пары, без дро и без бекдоров'
+                                  : 'Без своей пары и без дро'}
                             </span>
                             <span className="combo-breakdown-stats">
                               <strong>{formatInteger(analysis.emptySummary.count)}</strong>{' '}

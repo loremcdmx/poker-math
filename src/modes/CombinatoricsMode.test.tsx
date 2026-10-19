@@ -184,6 +184,108 @@ describe('CombinatoricsMode', () => {
       expect(groupText('Пустые руки')).toContain('12 комбо · 100%')
       expect(groupText('Бекдоры')).toContain('бекдоры не выделены')
     })
+
+    it('shows no backdoor straight for a hand whose only hole card repeats a board rank (NEW-1)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      await user.click(screen.getByRole('button', { name: 'Очистить' }))
+      await user.click(screen.getByRole('button', { name: 'Класс T2o' }))
+      await pickBoard(user, ['9♥', 'T♦', 'J♣'])
+
+      // The T only pairs the board's T; the old panel printed "Бекдор-стрит 9 комбо · 100%".
+      expect(groupText('Готовые руки')).toContain('Одна пара9 комбо · 100%')
+      expect(groupText('Бекдоры')).toContain('бекдоры не выделены')
+      expect(groupText('Бекдоры')).not.toContain('Бекдор-стрит')
+    })
+
+    it('counts the backdoor straight of the whole range by what the hole cards add (NEW-1)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['9♥', 'T♦', 'J♣'])
+
+      // 722 of 1176 (61,4%); the first fix printed 1008 (85,7%). Counted in combinatorics.test.ts.
+      expect(groupText('Бекдоры')).toContain('Бекдор-стрит722 комбо · 61,4%')
+      expect(groupText('Пустые руки')).toContain('130 комбо · 11,1%')
+    })
+
+    it('says in the river note where a board-played hand goes, not only to the empty hands (NEW-3)', () => {
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      const note = document.querySelector('#combo-categories .table-note')
+
+      expect(note).toHaveTextContent(
+        'На ривере дро пропадают: всё, что не собрало свою руку, уходит в пустые руки, а если стрит, флеш, фулл-хаус или каре уже на борде, то в «Играет борд».',
+      )
+      expect(note).not.toHaveTextContent('ничьи')
+      expect(note).toHaveTextContent('на самом борде никому не засчитываются')
+    })
+
+    it('does not say the hand adds nothing to a quads board, where a kicker could (NEW-3)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['K♥', 'K♦', 'K♠', 'K♣', '2♦'])
+
+      // Every combo plays the quads; an ace beats the board's two as a kicker, which the
+      // breakdown does not count.
+      expect(groupText('Играет борд')).toContain('Каре на борде, кикер не учитывается')
+      expect(groupText('Играет борд')).not.toContain('ничего не добавляют')
+    })
+
+    it('keeps "ничего не добавляют" where the hole cards really cannot add (NEW-3)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['5♥', '6♦', '7♣', '8♠', '9♥'])
+
+      expect(groupText('Играет борд')).toContain('Стрит на борде, карты из руки ничего не добавляют')
+    })
+
+    it('does not mention backdoors in the empty hands of a turn, which has none (NEW-3)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['A♥', 'K♦', '7♣', '2♠'])
+
+      expect(groupText('Пустые руки')).toContain('Без своей пары и без дро')
+      expect(groupText('Пустые руки')).not.toContain('бекдоров')
+    })
+
+    it('prints the quads row of a river as 1/1081, not 1/1 081, in fraction mode (NEW-4)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="fraction" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['K♥', 'K♦', '8♣', '5♠', '2♦'])
+
+      // One quads combo of 1081 live: the other two kings, K-s K-c.
+      expect(groupText('Готовые руки')).toContain('Каре1 комбо · 1/1081')
+      expect(document.body).not.toHaveTextContent(/1\/1[\s\u00a0]081/)
+    })
+
+    it('prints the quads row of a paired flop as 1/1176, not 1/1 176, in fraction mode (NEW-4)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="fraction" />)
+
+      await user.click(screen.getByRole('button', { name: 'Все руки' }))
+      await pickBoard(user, ['9♥', '9♦', '4♣'])
+
+      expect(groupText('Готовые руки')).toContain('Каре1 комбо · 1/1176')
+      expect(document.body).not.toHaveTextContent(/1\/1[\s\u00a0]176/)
+    })
   })
 
   describe('rule of 4 and 2', () => {
@@ -276,7 +378,7 @@ describe('CombinatoricsMode', () => {
     it('calls the third card what it shows: the equity to the river, with its assumption', () => {
       render(<CombinatoricsMode displayMode="percent" />)
 
-      const card = screen.getByText('Твоя equity до ривера').closest('article')
+      const card = screen.getByText('Твоя equity с флопа до ривера (две карты)').closest('article')
 
       expect(screen.queryByText('Pot odds, которые надо отбить')).toBeNull()
       // 9 outs: 378/1081 = 35%; one card only: 9/47 = 19,1%.
@@ -328,7 +430,7 @@ describe('CombinatoricsMode', () => {
     it('writes one sign in the one-card threshold of fraction mode: "≈", never "= ≈"', () => {
       render(<CombinatoricsMode displayMode="fraction" />)
 
-      const card = screen.getByText('Твоя equity до ривера').closest('article')
+      const card = screen.getByText('Твоя equity с флопа до ривера (две карты)').closest('article')
 
       // 9 / 47 = 19,1% is no simple fraction.
       expect(card).toHaveTextContent(/9 \/ 47 ≈ \d+\/\d+/)
@@ -338,7 +440,7 @@ describe('CombinatoricsMode', () => {
     it('marks the call threshold as an approximation in fraction mode', () => {
       render(<CombinatoricsMode displayMode="fraction" />)
 
-      const card = screen.getByText('Твоя equity до ривера').closest('article')
+      const card = screen.getByText('Твоя equity с флопа до ривера (две карты)').closest('article')
 
       // 35% is not a simple fraction: 4/11 is 36,4%, so it carries the sign.
       expect(within(card as HTMLElement).getByRole('heading', { level: 3 })).toHaveTextContent('≈ 4/11')
@@ -500,6 +602,35 @@ describe('CombinatoricsMode', () => {
       )
       // It does not give the number away.
       expect(document.querySelector('.combo-outs-drill .igor-summary')).not.toHaveTextContent('54')
+    })
+
+    it('offers no correction to apply on the turn, where only the flop has one (NEW-3)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      // Math.random 0.5 picks the fourth other spot: the 12-out draw on the turn, exact 26,1%,
+      // rule 24%, so the rule misses by more than two points.
+      vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      await user.click(screen.getByRole('button', { name: 'Новый спот' }))
+
+      const hint = document.querySelector('.combo-outs-drill .igor-summary')
+
+      expect(screen.getByText('Сильное дро на тёрне')).toBeInTheDocument()
+      expect(hint).toHaveTextContent('правило здесь заметно промахивается')
+      expect(hint).not.toHaveTextContent('поправь его')
+    })
+
+    it('still asks to correct the rule on a big flop draw, where the page has the correction (NEW-3)', async () => {
+      const user = userEvent.setup()
+
+      render(<CombinatoricsMode displayMode="percent" />)
+
+      vi.spyOn(Math, 'random').mockReturnValue(0.99)
+      await user.click(screen.getByRole('button', { name: 'Новый спот' }))
+
+      expect(screen.getByText('Комбо-дро на флопе')).toBeInTheDocument()
+      expect(document.querySelector('.combo-outs-drill .igor-summary')).toHaveTextContent('поправь его')
     })
 
     it('checks the outs drill and reveals true solution steps', async () => {

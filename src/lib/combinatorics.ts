@@ -417,8 +417,14 @@ function getDrawFlags(hole: CardCode[], board: CardCode[]) {
 /**
  * Backdoors of the hole cards on a flop. Both need a hole card: a monotone flop or three
  * connected board cards are not a backdoor for a hand that has nothing to do with them.
- * A straight backdoor is a five-rank window holding exactly three of the hand's ranks, one
- * of them a hole card (four in a window is a real draw, not a backdoor).
+ *
+ * A straight backdoor is a five-rank window holding exactly three of the hand's ranks (four
+ * in a window is a real draw, not a backdoor) in which the hole cards take part:
+ *  - a hole rank in the window is not on the board, so the hole cards add a rank to it (a
+ *    ten that only pairs the board's ten adds nothing), and
+ *  - the two missing ranks give the hand a higher straight than the board makes by itself
+ *    with the same two ranks. 6-2 on 9-T-J fills 6-T with a 7 and an 8, but those two cards
+ *    also hand the board the jack-high straight 7-J, which beats the ten-high one.
  */
 function getBackdoorFlags(hole: CardCode[], board: CardCode[]) {
   if (board.length !== 3) {
@@ -432,18 +438,30 @@ function getBackdoorFlags(hole: CardCode[], board: CardCode[]) {
       cards.filter((card) => card[1] === suit).length === 3,
   )
 
-  const handValues = withLowAce(cards.map((card) => getRankValue(card[0] as RangeRank)))
-  const holeValues = withLowAce(hole.map((card) => getRankValue(card[0] as RangeRank)))
+  const handValues = cards.map((card) => getRankValue(card[0] as RangeRank))
+  const boardValues = board.map((card) => getRankValue(card[0] as RangeRank))
+  const holeValues = hole.map((card) => getRankValue(card[0] as RangeRank))
+  const handRanks = withLowAce(handValues)
+  const boardRanks = withLowAce(boardValues)
+  const holeRanks = withLowAce(holeValues)
   let backdoorStraight = false
 
   for (let low = 1; low <= 10; low += 1) {
     const window = [low, low + 1, low + 2, low + 3, low + 4]
+    const missing = window.filter((value) => !handRanks.has(value))
 
     if (
-      window.filter((value) => handValues.has(value)).length === 3 &&
-      window.some((value) => holeValues.has(value))
+      missing.length === 2 &&
+      window.some((value) => holeRanks.has(value) && !boardRanks.has(value))
     ) {
-      backdoorStraight = true
+      // The ace that stands low in the wheel window is an ace again once it is dealt.
+      const dealt = missing.map((value) => (value === 1 ? 14 : value))
+
+      if (
+        getStraightTop([...handValues, ...dealt]) > getStraightTop([...boardValues, ...dealt])
+      ) {
+        backdoorStraight = true
+      }
     }
   }
 

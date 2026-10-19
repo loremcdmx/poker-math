@@ -284,16 +284,98 @@ describe('hole cards must contribute (board-only features are nobody\'s hand)', 
     expect(analysis.emptySummary?.share).toBe(1)
   })
 
-  it('a connected flop 9-T-J is no backdoor straight for hands that ignore it (COMB-4)', () => {
+  it('a connected flop 9-T-J is no backdoor straight for hands that ignore it (COMB-4, NEW-1)', () => {
     const analysis = analyzeRange(allHands, board('9h', 'Td', 'Jc'))
     const result = snapshot(analysis)
 
-    // The old code flagged all 1176 combos. A window with exactly three of the hand's ranks,
-    // one of them a hole rank, gives 1008; the air shows up again.
-    expect(result.backdoors.backdoor_straight).toBe(1008)
+    // The first fix flagged every window with exactly three of the hand's ranks and a hole
+    // rank in it: 1008. Two groups of that are not backdoors of the hole cards:
+    //  - 180 combos whose hole card only repeats a board rank (9, T or J with a 2-5, the pairs
+    //    99 TT JJ, and 9-T, 9-J, T-J): 12 classes x 9 + 12 x 3 + 9 + 21 + 6 = 180. The three
+    //    ranks of the window are the board's own, so the hole cards add nothing.
+    //  - 106 combos whose only window is 6-T (a 6 with a 2-5 or a 6, or a 6 beside a 9, T or J:
+    //    4 x 12 + 4 x 4 + 6 + 3 x 9 + 3 x 3 = 106). The 7 and 8 that fill it also hand the
+    //    board a J-high straight 7-J, which beats the T-high straight the 6 builds.
+    // 1008 - 180 - 106 = 722. Counted from every real two-card runout of every combo in the
+    // brute-force evaluator, not from this formula.
+    expect(result.backdoors.backdoor_straight).toBe(722)
     expect(result.backdoors.backdoor_flush).toBe(198)
     expect(result.draws).toEqual({ gutshot: 276, oesd: 324 })
-    expect(result.air).toBe(78)
+    // Of the 106, the empty hands are 62o-65o (4 x 12 = 48) and the spade-spade combo of each
+    // of 62s-65s (4; the other suited sixes keep a backdoor flush with a board card). The
+    // rest pair a card (66, 96, T6, J6). 78 + 48 + 4 = 130.
+    expect(result.air).toBe(130)
+  })
+
+  it('T-2 offsuit on 9-T-J: the T only repeats the board T, so there is no backdoor (NEW-1)', () => {
+    const analysis = analyzeRange({ T2o: 1 }, board('9h', 'Td', 'Jc'))
+
+    // 3 tens x 3 other-suit twos = 9 combos. The window 7-J holds 9, T, J (all on the board)
+    // and the 2 is in no window with them; the 7-8 or Q-K that finish it complete the board's
+    // own straight. The old panel printed "Бекдор-стрит 9 комбо · 100%".
+    expect(analysis.liveComboCount).toBe(9)
+    expect(analysis.backdoorSummaries).toEqual([])
+    expect(countOf(analysis.madeHandSummaries, 'pair')).toBe(9)
+  })
+
+  it('broadways on Q-J-T: no broadway adds a rank to a window with exactly three (NEW-1)', () => {
+    const analysis = analyzeRange(getPresetRangeCells('broadways'), board('Qh', 'Jd', 'Tc'))
+
+    // A broadway hole card is T, J or Q (already on the board, in no new window) or K or A,
+    // and with the board's T-J-Q every window it joins (9-K, T-A) holds four ranks or five.
+    // The old panel printed 108 of 136 combos (79,4%).
+    expect(analysis.liveComboCount).toBe(136)
+    expect(analysis.backdoorSummaries.map((summary) => summary.category)).not.toContain(
+      'backdoor_straight',
+    )
+  })
+
+  it('6-2 offsuit on 9-T-J is an empty hand: the only window it fills hands the board a better straight (NEW-1)', () => {
+    const analysis = analyzeRange({ '62o': 1 }, board('9h', 'Td', 'Jc'))
+
+    // The 6 sits in the window 6-T (6, 9, T). It needs a 7 and an 8, and then the board itself
+    // is 7-8-9-T-J, a J-high straight that beats the T-high one. The 2 reaches nothing.
+    expect(analysis.liveComboCount).toBe(12)
+    expect(analysis.backdoorSummaries).toEqual([])
+    expect(analysis.emptySummary?.count).toBe(12)
+  })
+
+  it('A-2 offsuit on 9-T-J is a real backdoor: Q-K gives an ace-high straight the board lacks (NEW-1)', () => {
+    const analysis = analyzeRange({ A2o: 1 }, board('9h', 'Td', 'Jc'))
+
+    // Window T-A holds T, J (board) and the hole ace; Q and K make T-J-Q-K-A, while the board
+    // alone would only be 9-T-J-Q-K. All 12 combos, no draw, so no air.
+    expect(countOf(analysis.backdoorSummaries, 'backdoor_straight')).toBe(12)
+    expect(analysis.emptySummary).toBeNull()
+  })
+
+  it('the wheel is a window too: A-7 offsuit on 2-3-9 backdoors to a five-high straight (NEW-1)', () => {
+    const analysis = analyzeRange({ A7o: 1 }, board('2c', '3d', '9h'))
+
+    // Window A-5 holds the ace, the 2 and the 3; the 4 and 5 make the wheel, and the board
+    // 2-3-4-5-9 has no straight. The 7 reaches no other three-rank window.
+    expect(countOf(analysis.backdoorSummaries, 'backdoor_straight')).toBe(12)
+    expect(analysis.emptySummary).toBeNull()
+  })
+
+  it('connected flops: backdoor straight and air agree with the brute-force count (NEW-1)', () => {
+    // Every number: the brute-force evaluator played all two-card runouts of all live combos.
+    // "Все руки", live 1176 each; draws and made hands are the numbers of the first fix.
+    const cases = [
+      { air: 130, backdoor: 722, flop: ['9h', 'Td', 'Jc'] as const },
+      { air: 130, backdoor: 770, flop: ['5h', '6d', '7c'] as const },
+      { air: 135, backdoor: 510, flop: ['2s', '3s', '4s'] as const },
+      { air: 195, backdoor: 372, flop: ['Qh', 'Jd', 'Tc'] as const },
+      { air: 198, backdoor: 452, flop: ['Qs', 'Ks', 'As'] as const },
+    ]
+
+    for (const { air, backdoor, flop } of cases) {
+      const result = snapshot(analyzeRange(allHands, board(...flop)))
+
+      expect(result.live, flop.join(' ')).toBe(1176)
+      expect(result.backdoors.backdoor_straight, flop.join(' ')).toBe(backdoor)
+      expect(result.air, flop.join(' ')).toBe(air)
+    }
   })
 
   it('still flags real backdoor flushes: two suited hole cards or one hole card with two on board', () => {
