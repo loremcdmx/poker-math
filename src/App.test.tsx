@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import indexHtml from '../index.html?raw'
 import App from './App'
 
@@ -386,5 +386,81 @@ describe('App accessibility', () => {
       'Знаю value или bluff',
     )
     expect(document.getElementById('igor-raises-title')).toHaveTextContent('Сколько фолдов нужен рейзу')
+  })
+})
+
+describe('App when the browser blocks site data', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'localStorage')
+
+  afterEach(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(window, 'localStorage')
+    } else {
+      Object.defineProperty(window, 'localStorage', original)
+    }
+  })
+
+  function blockSiteData() {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException(
+          "Failed to read the 'localStorage' property from 'Window': Access is denied for this document.",
+          'SecurityError',
+        )
+      },
+    })
+  }
+
+  it('starts with the defaults and keeps all three tabs working in memory', async () => {
+    blockSiteData()
+
+    const user = userEvent.setup()
+
+    render(<App />)
+
+    expect(screen.getByRole('tab', { name: 'Формулы шансов' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Проценты' })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Дроби' }))
+    expect(screen.getAllByText('1/2 банка').length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('tab', { name: 'Комбинаторика' }))
+    expect(screen.getByText(/Текущий диапазон/i)).toBeInTheDocument()
+
+    // The range is kept in the App root, so it survives a tab switch in memory.
+    const grid = screen.getByRole('group', { name: 'Сетка префлоп-диапазона' })
+    const aks = within(grid).getByRole('button', { name: 'Класс AKs' })
+
+    expect(aks).toHaveAttribute('aria-pressed', 'true')
+    await user.click(aks)
+    expect(aks).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByRole('tab', { name: 'Режим Игоря' }))
+    expect(screen.getAllByRole('textbox', { name: 'Банк до ставки' })).toHaveLength(2)
+
+    const pot = screen.getAllByRole('textbox', { name: 'Банк до ставки' })[0]
+
+    await user.click(pot)
+    await user.clear(pot)
+    await user.type(pot, '30')
+    await user.tab()
+    expect(pot).toHaveValue('30')
+
+    await user.click(screen.getByRole('tab', { name: 'Комбинаторика' }))
+    expect(
+      within(screen.getByRole('group', { name: 'Сетка префлоп-диапазона' })).getByRole('button', {
+        name: 'Класс AKs',
+      }),
+    ).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(screen.getByRole('tab', { name: 'Формулы шансов' }))
+    expect(screen.getByRole('tab', { name: 'Формулы шансов' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
   })
 })

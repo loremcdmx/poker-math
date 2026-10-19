@@ -20,19 +20,35 @@ export type NumberInput =
 
 const CURRENCY_SIGNS = '$€£₽¥'
 const LEADING_DECORATION = new RegExp(`^[${CURRENCY_SIGNS}]+`)
-const TRAILING_DECORATION = new RegExp(`[%${CURRENCY_SIGNS}]+$`)
+const TRAILING_DECORATION_SIGNS = `%${CURRENCY_SIGNS}`
 const PLAIN_NUMBER_DRAFT = /^[+-]?\d*([.,]\d*)?$/
+
+// Everything that is not part of a number and is not worth a complaint: white space of any
+// width, and the invisible marks that chats and web pages put into copied text (zero-width
+// spaces and joiners, direction marks, embeddings and isolates, the soft hyphen, the Arabic
+// letter mark, the invisible math operators). A number pasted with a direction mark in front
+// of it is still that number.
+const IGNORED_CHARACTERS =
+  /[\s\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g
+
+/** Cuts the "%" and currency signs off the end in one pass, so the cost grows with the text, not with its square. */
+function withoutTrailingDecoration(text: string) {
+  let end = text.length
+
+  while (end > 0 && TRAILING_DECORATION_SIGNS.includes(text[end - 1])) {
+    end -= 1
+  }
+
+  return text.slice(0, end)
+}
 
 /** Splits a typed or pasted text into its sign and the body, without spaces, currency signs and "%". */
 function unwrapInput(rawValue: string) {
-  const compact = rawValue.replace(/\s/g, '').replace(/−/g, '-')
+  const compact = rawValue.replace(IGNORED_CHARACTERS, '').replace(/−/g, '-')
   const sign = compact.startsWith('-') || compact.startsWith('+') ? compact[0] : ''
-  const body = compact
-    .slice(sign.length)
-    .replace(LEADING_DECORATION, '')
-    .replace(TRAILING_DECORATION, '')
+  const body = withoutTrailingDecoration(compact.slice(sign.length).replace(LEADING_DECORATION, ''))
 
-  return { sign, body }
+  return { empty: compact === '', sign, body }
 }
 
 /** True for "1,000" and "1.000.000": a group of one to three digits, then groups of exactly three. */
@@ -42,10 +58,63 @@ function isThousandsGrouped(text: string, separator: ',' | '.') {
   return new RegExp(`^\\d{1,3}(${escaped}\\d{3})+$`).test(text)
 }
 
-export function interpretNumberInput(rawValue: string): NumberInput {
-  const { sign, body } = unwrapInput(rawValue)
+/** The pieces of a number body, with the thousands separators already folded away. */
+type NumberParts = {
+  /** The text after the decimal separator, exactly as typed ("" for a trailing separator). */
+  fraction: string
+  /** The digits before the decimal separator ("" for ",5"). */
+  integer: string
+  /** True when the only separator in the text is `separator`, so "12,500" could also be 12 500. */
+  lone: boolean
+  /** The decimal separator as typed, or `null` when the number has none. */
+  separator: ',' | '.' | null
+}
 
-  if (rawValue.trim() === '') {
+/** Reads a body of digits and separators; `null` when it is not a number. */
+function splitNumberBody(body: string): NumberParts | null {
+  if (!/^[\d.,]+$/.test(body)) {
+    return null
+  }
+
+  const hasDot = body.includes('.')
+  const hasComma = body.includes(',')
+
+  if (hasDot && hasComma) {
+    // "1.000,50" and "1,000.50": the separator that comes last is the decimal one.
+    const separator = body.lastIndexOf('.') > body.lastIndexOf(',') ? '.' : ','
+    const groupSeparator = separator === '.' ? ',' : '.'
+    const [integerPart, fraction, ...extra] = body.split(separator)
+
+    if (extra.length > 0 || !isThousandsGrouped(integerPart, groupSeparator)) {
+      return null
+    }
+
+    return { fraction, integer: integerPart.split(groupSeparator).join(''), lone: false, separator }
+  }
+
+  if (!hasDot && !hasComma) {
+    return { fraction: '', integer: body, lone: false, separator: null }
+  }
+
+  const separator = hasDot ? '.' : ','
+  const parts = body.split(separator)
+
+  if (parts.length > 2) {
+    // "1,000,000": only thousands groups are allowed to repeat.
+    if (!isThousandsGrouped(body, separator)) {
+      return null
+    }
+
+    return { fraction: '', integer: parts.join(''), lone: false, separator: null }
+  }
+
+  return { fraction: parts[1], integer: parts[0], lone: true, separator }
+}
+
+export function interpretNumberInput(rawValue: string): NumberInput {
+  const { empty, sign, body } = unwrapInput(rawValue)
+
+  if (empty) {
     return { kind: 'empty' }
   }
 
@@ -53,57 +122,24 @@ export function interpretNumberInput(rawValue: string): NumberInput {
     return { kind: 'partial' }
   }
 
-  if (!/^[\d.,]+$/.test(body)) {
+  const parts = splitNumberBody(body)
+
+  if (parts === null) {
     return { kind: 'invalid' }
   }
 
-  const hasDot = body.includes('.')
-  const hasComma = body.includes(',')
-  let normalized: string
-  let asThousands: number | undefined
-
-  if (hasDot && hasComma) {
-    // "1.000,50" and "1,000.50": the separator that comes last is the decimal one.
-    const decimalSeparator = body.lastIndexOf('.') > body.lastIndexOf(',') ? '.' : ','
-    const groupSeparator = decimalSeparator === '.' ? ',' : '.'
-    const [integerPart, fractionPart, ...extra] = body.split(decimalSeparator)
-
-    if (extra.length > 0 || !isThousandsGrouped(integerPart, groupSeparator)) {
-      return { kind: 'invalid' }
-    }
-
-    normalized = `${integerPart.split(groupSeparator).join('')}.${fractionPart}`
-  } else if (hasDot || hasComma) {
-    const separator = hasDot ? '.' : ','
-    const parts = body.split(separator)
-
-    if (parts.length > 2) {
-      // "1,000,000": only thousands groups are allowed to repeat.
-      if (!isThousandsGrouped(body, separator)) {
-        return { kind: 'invalid' }
-      }
-
-      normalized = parts.join('')
-    } else {
-      const [integerPart, fractionPart] = parts
-
-      if (fractionPart.length === 3 && /^[1-9]\d{0,2}$/.test(integerPart)) {
-        asThousands = Number(`${sign}${integerPart}${fractionPart}`)
-      }
-
-      normalized = `${integerPart === '' ? '0' : integerPart}.${fractionPart}`
-    }
-  } else {
-    normalized = body
-  }
-
-  const value = Number(`${sign}${normalized}`)
+  const integer = parts.integer === '' ? '0' : parts.integer
+  const value = Number(`${sign}${parts.separator === null ? integer : `${integer}.${parts.fraction}`}`)
 
   if (!Number.isFinite(value)) {
     return { kind: 'invalid' }
   }
 
-  return asThousands === undefined ? { kind: 'number', value } : { kind: 'number', value, asThousands }
+  if (parts.lone && parts.fraction.length === 3 && /^[1-9]\d{0,2}$/.test(parts.integer)) {
+    return { asThousands: Number(`${sign}${parts.integer}${parts.fraction}`), kind: 'number', value }
+  }
+
+  return { kind: 'number', value }
 }
 
 export function parseInputNumber(rawValue: string) {
@@ -132,9 +168,15 @@ export function normalizeInputNumberDraft(rawValue: string) {
   const { sign, body: unsignedValue } = unwrapInput(trimmedValue)
 
   if (!PLAIN_NUMBER_DRAFT.test(`${sign}${unsignedValue}`)) {
-    const input = interpretNumberInput(trimmedValue)
+    // More than one separator: thousands separators are folded away. Nothing else is
+    // touched, in particular not the decimal separator, a trailing one, or the zeros after
+    // it: the next key the user presses goes right behind them ("10,000." is "10000.", and
+    // a "0" typed next must be a decimal, not one more digit of the integer).
+    const parts = splitNumberBody(unsignedValue)
 
-    return input.kind === 'number' ? formatFieldNumber(input.value) : trimmedValue
+    return parts === null
+      ? trimmedValue
+      : `${sign}${parts.integer}${parts.separator === null ? '' : `${parts.separator}${parts.fraction}`}`
   }
 
   const separatorMatch = unsignedValue.match(/[.,]/)
@@ -172,7 +214,12 @@ export function describeAdjustment(parsed: number, applied: number, min: number,
   return null
 }
 
-/** The comma in "12,500" was read as a decimal comma; tell the user, who may have meant thousands. */
+/**
+ * The separator in "12,500" was read as a decimal one; tell the user, who may have meant
+ * thousands, and name the character they actually typed (a dot is not a comma).
+ */
 export function describeCommaReading(text: string, asDecimal: number, asThousands: number) {
-  return `«${text}» прочитано как ${formatDecimal(asDecimal)}. Если это ${formatDecimal(asThousands)}, впиши без запятой.`
+  const separatorName = text.includes('.') ? 'точки' : 'запятой'
+
+  return `«${text}» прочитано как ${formatDecimal(asDecimal)}. Если это ${formatDecimal(asThousands)}, впиши без ${separatorName}.`
 }

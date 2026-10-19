@@ -180,7 +180,8 @@ describe('normalizeInputNumberDraft cleaning', () => {
   })
 
   it('folds thousands separators into one plain number', () => {
-    expect(normalizeInputNumberDraft('1.000,50')).toBe('1000,5')
+    // The decimals stay as typed, zero included: a digit typed next lands behind them.
+    expect(normalizeInputNumberDraft('1.000,50')).toBe('1000,50')
     expect(normalizeInputNumberDraft('1,000,000')).toBe('1000000')
   })
 
@@ -566,5 +567,226 @@ describe('EditableNumberField input handling', () => {
     fireEvent.change(input, { target: { value: '$25' } })
 
     expect(usedValue()).toBe('25')
+  })
+})
+
+describe('EditableNumberField typed amounts', () => {
+  // Typed key by key, an amount with a thousands separator and decimals means what it means
+  // when it is pasted whole.
+  it.each([
+    ['10,000.00', '10000', '10000'],
+    ['1,250.50', '1250.5', '1250,5'],
+    ['2.828,35', '2828.35', '2828,35'],
+    ['99,999.99', '99999.99', '99999,99'],
+    ['$1,250.50', '1250.5', '1250,5'],
+    ['1.250,50', '1250.5', '1250,5'],
+    ['1,000,000.5', '1000000.5', '1000000,5'],
+  ])('types "%s" as %s', async (typed, used, shown) => {
+    const user = userEvent.setup()
+
+    render(<Field max={1000000000} min={0} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, typed)
+
+    expect(usedValue()).toBe(used)
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await user.tab()
+
+    expect(usedValue()).toBe(used)
+    expect(input).toHaveValue(shown)
+  })
+
+  it('lets the next digits follow a decimal separator that comes after a thousands separator', async () => {
+    const user = userEvent.setup()
+
+    render(<Field max={1000000000} min={0} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, '10,000.')
+
+    // The dot is still there: what comes next is a decimal, not more integer digits.
+    expect(input).toHaveValue('10000.')
+    expect(usedValue()).toBe('10000')
+
+    await user.keyboard('05')
+
+    expect(input).toHaveValue('10000.05')
+    expect(usedValue()).toBe('10000.05')
+  })
+
+  it('reads a typed "12.500" as 12,5 and tells the user to drop the dot, not the comma', async () => {
+    const user = userEvent.setup()
+
+    render(<Field max={1000000} min={0} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, '12.500')
+
+    expect(usedValue()).toBe('12.5')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '«12.500» прочитано как 12,5. Если это 12 500, впиши без точки.',
+    )
+  })
+
+  it('keeps the comma wording for a typed "100,000" and reads it as 100', async () => {
+    const user = userEvent.setup()
+
+    render(<Field max={1000000} min={0} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+
+    await user.click(input)
+    await user.clear(input)
+    await user.type(input, '100,000')
+
+    expect(usedValue()).toBe('100')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '«100,000» прочитано как 100. Если это 100 000, впиши без запятой.',
+    )
+  })
+})
+
+describe('EditableNumberField pasted text with invisible marks', () => {
+  it.each([
+    ['\u200e12', '12'],
+    ['12\u200f', '12'],
+    ['1\u200b000', '1000'],
+    ['\u200c\u200d\u2060\u00ad4\u061c2', '42'],
+    ['\u2066-5\u2069', '-5'],
+  ])('uses a pasted %j as %s and shows no complaint', (pasted, expected) => {
+    render(<Field max={1000000} min={-100} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: pasted } })
+
+    expect(usedValue()).toBe(expected)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(input).not.toHaveAttribute('aria-invalid')
+  })
+})
+
+describe('EditableNumberField pasted text that is very long', () => {
+  it('handles 100 000 percent signs in front of a digit within a time budget', () => {
+    render(<Field max={1000000} min={0} />)
+
+    const input = screen.getByRole('textbox', { name: 'Сумма' })
+    const pasted = '%'.repeat(100_000) + '5'
+
+    fireEvent.focus(input)
+
+    const start = performance.now()
+
+    fireEvent.change(input, { target: { value: pasted } })
+
+    expect(performance.now() - start).toBeLessThan(2000)
+    // Not a number, so the value in use stays as it was.
+    expect(usedValue()).toBe('140')
+  })
+})
+
+// The drill answer field is disabled while its answer is shown. A disabled field that had
+// focus does not get a blur event in the browser, so a note about "the blur that comes next"
+// must not outlive the click that was supposed to cause it.
+function DrillHarness() {
+  const [guess, setGuess] = useState<number | null>(null)
+  const [checked, setChecked] = useState(false)
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        setChecked(true)
+      }}
+    >
+      <EditableNumberField
+        disabled={checked}
+        label="Ответ"
+        onValueChange={setGuess}
+        sanitizeMax={100}
+        sanitizeMin={0}
+        value={guess}
+      />
+      <button disabled={guess === null || checked} type="submit">
+        Проверить
+      </button>
+      <button
+        onClick={() => {
+          setGuess(null)
+          setChecked(false)
+        }}
+        type="button"
+      >
+        Новый спот
+      </button>
+      <p aria-label="used">{guess === null ? 'empty' : String(guess)}</p>
+    </form>
+  )
+}
+
+describe('EditableNumberField after a drill answer was submitted with Enter', () => {
+  it('puts the value in use back into the next answer when a bad text is left', async () => {
+    const user = userEvent.setup()
+
+    render(<DrillHarness />)
+
+    const input = screen.getByRole('textbox', { name: 'Ответ' })
+    const nextSpot = screen.getByRole('button', { name: 'Новый спот' })
+
+    await user.click(input)
+    await user.type(input, '10{Enter}')
+
+    expect(input).toBeDisabled()
+
+    // What Chrome sends for a mouse click on the button while the answer field is disabled:
+    // the press reaches the page, but a field that was disabled while it had focus gets no
+    // blur event for it. (jsdom would send one, so the events are dispatched one by one.)
+    fireEvent.pointerDown(nextSpot)
+    fireEvent.click(nextSpot)
+
+    expect(input).toBeEnabled()
+    expect(input).toHaveValue('')
+
+    // The next answer: focus, a number, then a letter that is not one, then leave.
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '4' } })
+    fireEvent.change(input, { target: { value: '4x' } })
+
+    expect(input).toHaveValue('4x')
+
+    fireEvent.blur(input)
+
+    expect(usedValue()).toBe('4')
+    expect(input).toHaveValue('4')
+  })
+
+  it('still leaves the next answer clean after a real mouse click on the next-spot button', async () => {
+    const user = userEvent.setup()
+
+    render(<DrillHarness />)
+
+    const input = screen.getByRole('textbox', { name: 'Ответ' })
+
+    await user.click(input)
+    await user.type(input, '10{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Новый спот' }))
+    await user.click(input)
+    await user.type(input, '4x')
+    await user.tab()
+
+    expect(usedValue()).toBe('4')
+    expect(input).toHaveValue('4')
   })
 })

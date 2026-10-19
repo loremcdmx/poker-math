@@ -25,8 +25,18 @@ function getFallbackValue<TValue>(fallback: TValue | (() => TValue)) {
   return typeof fallback === 'function' ? (fallback as () => TValue)() : fallback
 }
 
-function canUseStorage() {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+/**
+ * The browser's `localStorage`, or `null` when there is none for this page. Even reading the
+ * property can throw (a SecurityError when the user blocks site data, or inside a sandboxed
+ * frame) and some webviews hand out `null`; for the app all of that is the same as having no
+ * storage: it starts with its defaults and keeps working in memory.
+ */
+function getStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : (window.localStorage ?? null)
+  } catch {
+    return null
+  }
 }
 
 export function readStoredJson<TValue>(
@@ -35,13 +45,14 @@ export function readStoredJson<TValue>(
   isValid: StoredValueGuard<TValue>,
 ) {
   const fallbackValue = getFallbackValue(fallback)
+  const storage = getStorage()
 
-  if (!canUseStorage()) {
+  if (storage === null) {
     return fallbackValue
   }
 
   try {
-    const storedValue = window.localStorage.getItem(key)
+    const storedValue = storage.getItem(key)
 
     if (storedValue === null) {
       return fallbackValue
@@ -55,6 +66,36 @@ export function readStoredJson<TValue>(
   }
 }
 
+/** Saves a value; a refusal (blocked storage, full quota, a value JSON cannot write) is ignored so math screens keep working. */
+export function writeStoredJson(key: string, value: unknown) {
+  const storage = getStorage()
+
+  if (storage === null) {
+    return
+  }
+
+  try {
+    storage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Ignore quota, blocked-storage and serialization failures.
+  }
+}
+
+/** Forgets a saved value; a refusal is ignored. */
+export function removeStoredValue(key: string) {
+  const storage = getStorage()
+
+  if (storage === null) {
+    return
+  }
+
+  try {
+    storage.removeItem(key)
+  } catch {
+    // Ignore blocked-storage failures.
+  }
+}
+
 export function useLocalStorageState<TValue>(
   key: string,
   fallback: TValue | (() => TValue),
@@ -63,15 +104,7 @@ export function useLocalStorageState<TValue>(
   const [value, setValue] = useState<TValue>(() => readStoredJson(key, fallback, isValid))
 
   useEffect(() => {
-    if (!canUseStorage()) {
-      return
-    }
-
-    try {
-      window.localStorage.setItem(key, JSON.stringify(value))
-    } catch {
-      // Ignore quota and serialization failures so math screens keep working.
-    }
+    writeStoredJson(key, value)
   }, [key, value])
 
   return [value, setValue] as const

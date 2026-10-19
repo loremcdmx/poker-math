@@ -1,6 +1,13 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isNumberInRange, isOneOf, readStoredJson, useLocalStorageState } from './storage'
+import {
+  isNumberInRange,
+  isOneOf,
+  readStoredJson,
+  removeStoredValue,
+  useLocalStorageState,
+  writeStoredJson,
+} from './storage'
 
 const KEY = 'pokermath.test.value'
 const isPercent = isNumberInRange(0, 100)
@@ -240,5 +247,177 @@ describe('useLocalStorageState', () => {
     })
 
     expect(result.current[0]).toBe(42)
+  })
+})
+
+// Browsers that block site data (and sandboxed frames) throw a SecurityError from merely
+// reading `window.localStorage`, before any method is called.
+function blockStorageAccess() {
+  const original = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  const reads = { count: 0 }
+
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      reads.count += 1
+      throw new DOMException(
+        "Failed to read the 'localStorage' property from 'Window': Access is denied for this document.",
+        'SecurityError',
+      )
+    },
+  })
+
+  return {
+    reads,
+    restore() {
+      if (original === undefined) {
+        Reflect.deleteProperty(window, 'localStorage')
+      } else {
+        Object.defineProperty(window, 'localStorage', original)
+      }
+    },
+  }
+}
+
+describe('storage that the browser refuses to hand out', () => {
+  let blocked: ReturnType<typeof blockStorageAccess> | null = null
+
+  afterEach(() => {
+    blocked?.restore()
+    blocked = null
+  })
+
+  it('is really blocked in this test, and comes back afterwards', () => {
+    blocked = blockStorageAccess()
+
+    expect(() => window.localStorage).toThrow(/Access is denied/)
+
+    blocked.restore()
+    blocked = null
+
+    expect(typeof window.localStorage).toBe('object')
+  })
+
+  it('reads the fallback when merely reading the localStorage property throws', () => {
+    blocked = blockStorageAccess()
+
+    expect(readStoredJson(KEY, 7, isPercent)).toBe(7)
+    expect(readStoredJson(KEY, () => 24, isPercent)).toBe(24)
+  })
+
+  it('writes and removes without throwing when the property read throws', () => {
+    blocked = blockStorageAccess()
+
+    expect(() => writeStoredJson(KEY, 42)).not.toThrow()
+    expect(() => removeStoredValue(KEY)).not.toThrow()
+  })
+
+  it('keeps useLocalStorageState working in memory when the property read throws', () => {
+    blocked = blockStorageAccess()
+
+    const { result } = renderHook(() => useLocalStorageState(KEY, 7, isPercent))
+
+    expect(result.current[0]).toBe(7)
+
+    act(() => {
+      result.current[1](42)
+    })
+
+    expect(result.current[0]).toBe(42)
+
+    act(() => {
+      result.current[1]((current) => current + 1)
+    })
+
+    expect(result.current[0]).toBe(43)
+  })
+
+  it('keeps working after the browser starts refusing in the middle of a session', () => {
+    const { result } = renderHook(() => useLocalStorageState(KEY, 7, isPercent))
+
+    expect(window.localStorage.getItem(KEY)).toBe('7')
+
+    blocked = blockStorageAccess()
+
+    act(() => {
+      result.current[1](42)
+    })
+
+    expect(result.current[0]).toBe(42)
+
+    blocked.restore()
+    blocked = null
+
+    // The refused write left the old text where it was.
+    expect(window.localStorage.getItem(KEY)).toBe('7')
+  })
+
+  it('treats a localStorage that is null like a missing one', () => {
+    vi.stubGlobal('localStorage', null)
+
+    expect(readStoredJson(KEY, 7, isPercent)).toBe(7)
+    expect(() => writeStoredJson(KEY, 42)).not.toThrow()
+    expect(() => removeStoredValue(KEY)).not.toThrow()
+  })
+})
+
+describe('storage methods that throw', () => {
+  it('survives a getItem that throws a SecurityError', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError')
+    })
+
+    expect(readStoredJson(KEY, 7, isPercent)).toBe(7)
+
+    const { result } = renderHook(() => useLocalStorageState(KEY, 7, isPercent))
+
+    expect(result.current[0]).toBe(7)
+  })
+
+  it('survives a setItem that throws a SecurityError or a full-quota error', () => {
+    for (const name of ['SecurityError', 'QuotaExceededError']) {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('refused', name)
+      })
+
+      expect(() => writeStoredJson(KEY, 42)).not.toThrow()
+
+      const { result, unmount } = renderHook(() => useLocalStorageState(KEY, 7, isPercent))
+
+      act(() => {
+        result.current[1](42)
+      })
+
+      expect(result.current[0]).toBe(42)
+
+      unmount()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('survives a removeItem that throws', () => {
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError')
+    })
+
+    expect(() => removeStoredValue(KEY)).not.toThrow()
+  })
+
+  it('survives a value JSON cannot write', () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+
+    expect(() => writeStoredJson(KEY, circular)).not.toThrow()
+    expect(() => writeStoredJson(KEY, 10n)).not.toThrow()
+  })
+
+  it('writes and removes a value when storage works', () => {
+    writeStoredJson(KEY, 42)
+
+    expect(window.localStorage.getItem(KEY)).toBe('42')
+
+    removeStoredValue(KEY)
+
+    expect(window.localStorage.getItem(KEY)).toBeNull()
   })
 })

@@ -251,6 +251,10 @@ export function EditableNumberField({
         }}
         onChange={handleChange}
         onFocus={() => {
+          // A press outside this field sets the flag to swallow the blur it causes. Some
+          // presses cause none (the field was disabled while it had focus, as after a drill
+          // answer is checked), and the flag must not wait for a blur of some later visit.
+          skipBlurRef.current = false
           setDraftValue(displayText)
           setIsEditing(true)
           setNotice(null)
