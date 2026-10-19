@@ -418,13 +418,16 @@ function getDrawFlags(hole: CardCode[], board: CardCode[]) {
  * Backdoors of the hole cards on a flop. Both need a hole card: a monotone flop or three
  * connected board cards are not a backdoor for a hand that has nothing to do with them.
  *
- * A straight backdoor is a five-rank window holding exactly three of the hand's ranks (four
- * in a window is a real draw, not a backdoor) in which the hole cards take part:
+ * A straight backdoor is a hand that needs BOTH runners: a five-rank window holding exactly
+ * three of the hand's ranks (four in a window is a real draw, not a backdoor) in which the
+ * hole cards take part:
  *  - a hole rank in the window is not on the board, so the hole cards add a rank to it (a
- *    ten that only pairs the board's ten adds nothing), and
+ *    ten that only pairs the board's ten adds nothing),
  *  - the two missing ranks give the hand a higher straight than the board makes by itself
  *    with the same two ranks. 6-2 on 9-T-J fills 6-T with a 7 and an 8, but those two cards
- *    also hand the board the jack-high straight 7-J, which beats the ten-high one.
+ *    also hand the board the jack-high straight 7-J, which beats the ten-high one, and
+ *  - the hand has no straight yet and neither missing rank alone makes one: a hand that
+ *    already holds a straight or a one-card draw is not "needing both" for that window.
  */
 function getBackdoorFlags(hole: CardCode[], board: CardCode[]) {
   if (board.length !== 3) {
@@ -458,6 +461,9 @@ function getBackdoorFlags(hole: CardCode[], board: CardCode[]) {
       const dealt = missing.map((value) => (value === 1 ? 14 : value))
 
       if (
+        !hasStraight(handValues) &&
+        !hasStraight([...handValues, dealt[0]]) &&
+        !hasStraight([...handValues, dealt[1]]) &&
         getStraightTop([...handValues, ...dealt]) > getStraightTop([...boardValues, ...dealt])
       ) {
         backdoorStraight = true

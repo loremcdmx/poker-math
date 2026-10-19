@@ -288,22 +288,28 @@ describe('hole cards must contribute (board-only features are nobody\'s hand)', 
     const analysis = analyzeRange(allHands, board('9h', 'Td', 'Jc'))
     const result = snapshot(analysis)
 
-    // The first fix flagged every window with exactly three of the hand's ranks and a hole
-    // rank in it: 1008. Two groups of that are not backdoors of the hole cards:
+    // The row means "needs BOTH runners". The first fix flagged every window with exactly
+    // three of the hand's ranks and a hole rank in it: 1008. Three groups of that are not
+    // backdoors of the hole cards:
     //  - 180 combos whose hole card only repeats a board rank (9, T or J with a 2-5, the pairs
     //    99 TT JJ, and 9-T, 9-J, T-J): 12 classes x 9 + 12 x 3 + 9 + 21 + 6 = 180. The three
     //    ranks of the window are the board's own, so the hole cards add nothing.
     //  - 106 combos whose only window is 6-T (a 6 with a 2-5 or a 6, or a 6 beside a 9, T or J:
     //    4 x 12 + 4 x 4 + 6 + 3 x 9 + 3 x 3 = 106). The 7 and 8 that fill it also hand the
     //    board a J-high straight 7-J, which beats the T-high straight the 6 builds.
-    // 1008 - 180 - 106 = 722. Counted from every real two-card runout of every combo in the
-    // brute-force evaluator, not from this formula.
-    expect(result.backdoors.backdoor_straight).toBe(722)
+    //  - 584 combos that already hold a straight (32) or a one-card straight draw (552): one of
+    //    their two "missing" ranks alone already makes the straight, so they do not need both.
+    // 1008 - 180 - 106 - 584 = 138 = 122 hands with nothing else + 16 hands with a one-card
+    // draw AND a second window that really needs both cards. The expected number comes from
+    // an independent oracle that played every two-card runout of every combo on all 22 100
+    // flops (written separately from the app and from this file), not from this formula.
+    expect(result.backdoors.backdoor_straight).toBe(138)
     expect(result.backdoors.backdoor_flush).toBe(198)
     expect(result.draws).toEqual({ gutshot: 276, oesd: 324 })
-    // Of the 106, the empty hands are 62o-65o (4 x 12 = 48) and the spade-spade combo of each
-    // of 62s-65s (4; the other suited sixes keep a backdoor flush with a board card). The
-    // rest pair a card (66, 96, T6, J6). 78 + 48 + 4 = 130.
+    // Air is unaffected by the stricter row: hands dropped from it hold a straight or a draw
+    // anyway. Of the 106 above, the empty hands are 62o-65o (4 x 12 = 48) and the spade-spade
+    // combo of each of 62s-65s (4; the other suited sixes keep a backdoor flush with a board
+    // card). The rest pair a card (66, 96, T6, J6). 78 + 48 + 4 = 130.
     expect(result.air).toBe(130)
   })
 
@@ -359,21 +365,24 @@ describe('hole cards must contribute (board-only features are nobody\'s hand)', 
   })
 
   it('connected flops: backdoor straight and air agree with the brute-force count (NEW-1)', () => {
-    // Every number: the brute-force evaluator played all two-card runouts of all live combos.
-    // "Все руки", live 1176 each; draws and made hands are the numbers of the first fix.
+    // Every number: an independent oracle played all two-card runouts of all live combos and
+    // counted a combo only when it needs BOTH cards for a straight the hole cards take part in
+    // (no straight yet, neither card alone makes one). "Все руки", live 1176 each; draws and
+    // made hands are the numbers of the first fix.
     const cases = [
-      { air: 130, backdoor: 722, flop: ['9h', 'Td', 'Jc'] as const },
-      { air: 130, backdoor: 770, flop: ['5h', '6d', '7c'] as const },
-      { air: 135, backdoor: 510, flop: ['2s', '3s', '4s'] as const },
-      { air: 195, backdoor: 372, flop: ['Qh', 'Jd', 'Tc'] as const },
-      { air: 198, backdoor: 452, flop: ['Qs', 'Ks', 'As'] as const },
+      { air: 130, backdoor: 138, flop: ['9h', 'Td', 'Jc'] as const },
+      { air: 130, backdoor: 138, flop: ['5h', '6d', '7c'] as const },
+      { air: 135, backdoor: 138, flop: ['2s', '3s', '4s'] as const },
+      { air: 195, backdoor: 0, flop: ['Qh', 'Jd', 'Tc'] as const },
+      { air: 198, backdoor: 96, flop: ['Qs', 'Ks', 'As'] as const },
     ]
 
     for (const { air, backdoor, flop } of cases) {
       const result = snapshot(analyzeRange(allHands, board(...flop)))
 
       expect(result.live, flop.join(' ')).toBe(1176)
-      expect(result.backdoors.backdoor_straight, flop.join(' ')).toBe(backdoor)
+      // A row with no combos is not printed at all, so the key is absent when the count is 0.
+      expect(result.backdoors.backdoor_straight ?? 0, flop.join(' ')).toBe(backdoor)
       expect(result.air, flop.join(' ')).toBe(air)
     }
   })
@@ -394,7 +403,7 @@ describe('hole cards must contribute (board-only features are nobody\'s hand)', 
 
     expect(snapshot(analysis)).toEqual({
       air: 78,
-      backdoors: { backdoor_flush: 198, backdoor_straight: 750 },
+      backdoors: { backdoor_flush: 198, backdoor_straight: 718 },
       boardPlay: {},
       draws: { gutshot: 48 },
       live: 1176,
@@ -414,8 +423,10 @@ describe('one denominator for every row (COMB-2, UI-01)', () => {
     expect(analysis.madeHandSummaries.find((s) => s.category === 'two_pair')?.share).toBeCloseTo(9 / 153, 12)
     expect(analysis.madeHandSummaries.find((s) => s.category === 'trips')?.share).toBeCloseTo(6 / 153, 12)
     expect(analysis.drawSummaries[0]?.share).toBeCloseTo(48 / 153, 12)
+    // 106 of the 153 need both runners for a straight (an independent every-runout oracle);
+    // the other 153 - 106 = 47 hold a straight or a one-card draw, or no route at all.
     expect(analysis.backdoorSummaries.find((s) => s.category === 'backdoor_straight')?.share).toBeCloseTo(
-      138 / 153,
+      106 / 153,
       12,
     )
   })

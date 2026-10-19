@@ -115,7 +115,8 @@ describe('CombinatoricsMode', () => {
 
       expect(groupText('Готовые руки')).toContain('Одна пара90 комбо · 58,8%')
       expect(groupText('Дро')).toContain('Гатшот48 комбо · 31,4%')
-      expect(groupText('Бекдоры')).toContain('Бекдор-стрит138 комбо · 90,2%')
+      // 106 / 153 = 69,3%: the combos that need both runners (independent every-runout oracle).
+      expect(groupText('Бекдоры')).toContain('Бекдор-стрит106 комбо · 69,3%')
       // 90 / 153 = 58,8%; the old panel printed 90 / 105 = 85,7%.
       expect(document.body).not.toHaveTextContent('85,7%')
     })
@@ -208,8 +209,10 @@ describe('CombinatoricsMode', () => {
       await user.click(screen.getByRole('button', { name: 'Все руки' }))
       await pickBoard(user, ['9♥', 'T♦', 'J♣'])
 
-      // 722 of 1176 (61,4%); the first fix printed 1008 (85,7%). Counted in combinatorics.test.ts.
-      expect(groupText('Бекдоры')).toContain('Бекдор-стрит722 комбо · 61,4%')
+      // 138 of 1176 (11,7%): the combos that need BOTH runners for a straight the hole cards
+      // take part in. The first fix printed 1008 (85,7%), the second 722 (61,4%). Counted from
+      // every real two-card runout by an independent oracle; see combinatorics.test.ts.
+      expect(groupText('Бекдоры')).toContain('Бекдор-стрит138 комбо · 11,7%')
       expect(groupText('Пустые руки')).toContain('130 комбо · 11,1%')
     })
 

@@ -14,10 +14,10 @@ import { analyzeRange, getRangeGrid, type CardCode } from './combinatorics'
 //   flush draw    no flush yet, exactly four cards of a suit, at least one of them a hole card
 //   straight draw no straight yet; a rank is an out when the best straight of hole + board + rank
 //                 is higher than the best straight of board + rank (2+ outs oesd, 1 gutshot)
-//   backdoors     flop only. Flush: exactly three of a suit, one a hole card. Straight: found by
-//                 playing every two-card runout (see backdoorStraight): two new ranks that fill a
-//                 5-rank window (ace low or high), a hole rank in that window that is not on the
-//                 board, and a straight for the hand that beats the board's own with the same two cards
+//   backdoors     flop only. Flush: exactly three of a suit, one a hole card. Straight: a combo that
+//                 NEEDS BOTH runners, found by playing every real two-card runout with no window
+//                 logic at all (see backdoorStraight): the hand has no straight above the board's
+//                 own, neither runner alone gives it one, but the two together do
 const RANK_CHARS = '23456789TJQKA'
 const SUIT_CHARS = 'shdc'
 const DECK: string[] = []
@@ -202,8 +202,6 @@ function topOfMask(mask: number) {
   return 0
 }
 
-const WINDOW_MASKS = Array.from({ length: 10 }, (_, index) => 0b11111 << (index + 1))
-
 function liveCards(hole: string[], boardCards: string[]) {
   const dead = new Set([...hole, ...boardCards])
 
@@ -211,13 +209,14 @@ function liveCards(hole: string[], boardCards: string[]) {
 }
 
 /**
- * A straight backdoor on the flop, found by playing out every real two-card runout. A runout
- * counts when
- *   - its two cards are of two NEW ranks and together fill a 5-rank window (ace low or high)
- *     of which the hand held exactly the other three,
- *   - a hole rank of that window is not on the board (the hole cards take part in it), and
- *   - the hand's best straight with the runout is higher than the board's own best straight
- *     with the same two cards (the hole cards beat what the board makes by itself).
+ * A straight backdoor on the flop means "needs BOTH runners", found by playing out every real
+ * two-card runout and nothing else (no windows, so it shares no logic with the app):
+ *   - the hand has no straight yet that beats the board's own,
+ *   - neither runner alone gives it one, and
+ *   - some two runners together do. A straight "counts" for the hand only when it beats the
+ *     best straight the board makes by itself with the same cards, so a hole card that merely
+ *     repeats a board rank, or a straight the board completes on its own, adds nothing.
+ * A hand with a one-card draw is still a backdoor when a second, independent route needs both.
  */
 function backdoorStraight(hole: string[], boardCards: string[]) {
   if (boardCards.length !== 3) return false
@@ -225,29 +224,18 @@ function backdoorStraight(hole: string[], boardCards: string[]) {
   const live = liveCards(hole, boardCards)
   const holeMask = rankBits(hole)
   const boardMask = rankBits(boardCards)
-  const knownMask = holeMask | boardMask
-  const known = new Set([...hole, ...boardCards].map(value))
+  const raises = (extra: number) =>
+    topOfMask(holeMask | boardMask | extra) > topOfMask(boardMask | extra)
+
+  if (raises(0)) return false
 
   for (let first = 0; first < live.length; first += 1) {
+    const aBits = rankBits([live[first]])
+
     for (let second = first + 1; second < live.length; second += 1) {
-      const a = value(live[first])
-      const b = value(live[second])
-
-      if (a === b || known.has(a) || known.has(b)) continue
-
-      const aBits = rankBits([live[first]])
       const bBits = rankBits([live[second]])
-      const handMask = knownMask | aBits | bBits
-      const board = boardMask | aBits | bBits
-      const fills = WINDOW_MASKS.some(
-        (window) =>
-          (handMask & window) === window &&
-          (aBits & window) !== 0 &&
-          (bBits & window) !== 0 &&
-          (holeMask & ~boardMask & window) !== 0,
-      )
 
-      if (fills && topOfMask(handMask) > topOfMask(board)) return true
+      if (raises(aBits | bBits) && !raises(aBits) && !raises(bBits)) return true
     }
   }
 
