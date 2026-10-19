@@ -412,6 +412,70 @@ describe('QuickMode drill', () => {
     expect(drillStreak()).toBe('1')
   })
 
+  // The field and the button lock once a spot is checked; the browser then drops the focus
+  // on <body>, and a keyboard user loses their place.
+  it('keeps the keyboard on «Новый спот» after the answer is checked with Enter', async () => {
+    const user = userEvent.setup()
+
+    render(<QuickModeHarness />)
+
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '43{Enter}')
+
+    expect(screen.getByText('Попал')).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Новый спот' }))
+  })
+
+  it('keeps the keyboard on «Новый спот» after «Проверить» is pressed with the keyboard', async () => {
+    const user = userEvent.setup()
+
+    render(<QuickModeHarness />)
+
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '43')
+    screen.getByRole('button', { name: 'Проверить' }).focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByText('Попал')).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Новый спот' }))
+  })
+
+  it('leaves the focus alone while there is nothing to check', async () => {
+    const user = userEvent.setup()
+
+    render(<QuickModeHarness />)
+
+    const answer = screen.getByRole('textbox', { name: 'Твой ответ, %' })
+
+    await user.click(answer)
+    await user.keyboard('{Enter}')
+
+    expect(screen.queryByText('Попал')).toBeNull()
+    expect(document.activeElement).toBe(answer)
+  })
+
+  it('announces the verdict in a polite live region that is already on the page', async () => {
+    const user = userEvent.setup()
+
+    render(<QuickModeHarness />)
+
+    const live = document.querySelector('.quick-drill-live')
+
+    // A region that appears together with its text is not announced by screen readers.
+    expect(live).toHaveAttribute('aria-live', 'polite')
+    expect(live).toBeEmptyDOMElement()
+
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '43{Enter}')
+
+    expect(document.querySelector('.quick-drill-live')).toBe(live)
+    expect(live).toContainElement(document.querySelector<HTMLElement>('.quick-drill-result'))
+    expect(live).toHaveTextContent('Попал')
+    expect(live).toHaveTextContent('42,9%')
+
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    await user.click(screen.getByRole('button', { name: 'Новый спот' }))
+
+    expect(live).toBeEmptyDOMElement()
+  })
+
   it('starts the next spot with an empty, unlocked answer', async () => {
     const user = userEvent.setup()
 

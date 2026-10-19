@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
 import {
@@ -95,6 +95,7 @@ export function QuickMode({
   const [drillMultiple, setDrillMultiple] = useState<number>(0.75)
   const [drillGuess, setDrillGuess] = useState<number | null>(null)
   const drill = useDrillScore()
+  const nextDrillButtonRef = useRef<HTMLButtonElement>(null)
   const betMultiple = betPercent / 100
   const metrics = calculateMetrics(betMultiple)
   const betIsRounded = !metrics.betFractionExact
@@ -138,6 +139,9 @@ export function QuickMode({
     }
 
     drill.check(drillVerdict === 'hit')
+    // The answer field and the check button lock with the spot, and a browser drops the focus
+    // of a control that gets disabled onto the page body: keep a keyboard user in place.
+    nextDrillButtonRef.current?.focus()
   }
 
   return (
@@ -413,7 +417,12 @@ export function QuickMode({
             >
               Проверить
             </button>
-            <button className="mode-chip" onClick={nextDrillRound} type="button">
+            <button
+              className="mode-chip"
+              onClick={nextDrillRound}
+              ref={nextDrillButtonRef}
+              type="button"
+            >
               Новый спот
             </button>
           </div>
@@ -424,49 +433,51 @@ export function QuickMode({
           потом прочитай FE как <strong>risk / (risk + reward)</strong>.
         </p>
 
-        {drill.checked && drillGuess !== null ? (
-          <article
-            className={
-              drillVerdict === 'hit'
-                ? 'result-card quick-drill-result success'
-                : 'result-card quick-drill-result'
-            }
-          >
-            <p className="card-label">{drillVerdictLabels[drillVerdict]}</p>
-            <h3>{formatPercent(drillMetrics.breakEvenFe)}</h3>
-            <p>
-              Твой ответ: <strong>{formatDecimal(drillGuess)}%</strong>, ошибка около{' '}
-              <strong>{formatDecimal(drillDifference)} п.п.</strong> Для этого сайзинга MDF
-              будет <strong>{formatMetricShare(drillMetrics, 'mdf', displayMode)}</strong>.
-            </p>
-            <div className="quick-drill-solution" aria-label="Решение по алгоритму">
-              <p className="card-label">Решение по алгоритму</p>
-              <ol>
-                <li>
-                  Сайзинг {formatBetLabel(drillMultiple, displayMode)} читаем как риск{' '}
-                  <strong>{formatInteger(drillRisk)}</strong> за награду{' '}
-                  <strong>{formatInteger(drillReward)}</strong>.
-                </li>
-                <li>
-                  Складываем риск и награду:{' '}
-                  <strong>
-                    {formatInteger(drillRisk)} + {formatInteger(drillReward)} ={' '}
-                    {formatInteger(drillTotalParts)}
-                  </strong>
-                  .
-                </li>
-                <li>
-                  FE = risk / (risk + reward) ={' '}
-                  <strong>
-                    {formatInteger(drillRisk)} / {formatInteger(drillTotalParts)}{' '}
-                    {drillAnswerIsRounded ? '≈' : '='} {formatPercent(drillMetrics.breakEvenFe)}
-                  </strong>
-                  .
-                </li>
-              </ol>
-            </div>
-          </article>
-        ) : null}
+        <div aria-atomic="true" aria-live="polite" className="quick-drill-live">
+          {drill.checked && drillGuess !== null ? (
+            <article
+              className={
+                drillVerdict === 'hit'
+                  ? 'result-card quick-drill-result success'
+                  : 'result-card quick-drill-result'
+              }
+            >
+              <p className="card-label">{drillVerdictLabels[drillVerdict]}</p>
+              <h3>{formatPercent(drillMetrics.breakEvenFe)}</h3>
+              <p>
+                Твой ответ: <strong>{formatDecimal(drillGuess)}%</strong>, ошибка около{' '}
+                <strong>{formatDecimal(drillDifference)} п.п.</strong> Для этого сайзинга MDF
+                будет <strong>{formatMetricShare(drillMetrics, 'mdf', displayMode)}</strong>.
+              </p>
+              <div className="quick-drill-solution" aria-label="Решение по алгоритму">
+                <p className="card-label">Решение по алгоритму</p>
+                <ol>
+                  <li>
+                    Сайзинг {formatBetLabel(drillMultiple, displayMode)} читаем как риск{' '}
+                    <strong>{formatInteger(drillRisk)}</strong> за награду{' '}
+                    <strong>{formatInteger(drillReward)}</strong>.
+                  </li>
+                  <li>
+                    Складываем риск и награду:{' '}
+                    <strong>
+                      {formatInteger(drillRisk)} + {formatInteger(drillReward)} ={' '}
+                      {formatInteger(drillTotalParts)}
+                    </strong>
+                    .
+                  </li>
+                  <li>
+                    FE = risk / (risk + reward) ={' '}
+                    <strong>
+                      {formatInteger(drillRisk)} / {formatInteger(drillTotalParts)}{' '}
+                      {drillAnswerIsRounded ? '≈' : '='} {formatPercent(drillMetrics.breakEvenFe)}
+                    </strong>
+                    .
+                  </li>
+                </ol>
+              </div>
+            </article>
+          ) : null}
+        </div>
       </section>
 
       <section className="lesson-grid jump-target" id="quick-memory">

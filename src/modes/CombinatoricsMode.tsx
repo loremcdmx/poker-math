@@ -227,6 +227,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
   const [outsDrillIndex, setOutsDrillIndex] = useState(2)
   const [outsDrillGuess, setOutsDrillGuess] = useState<number | null>(null)
   const outsDrill = useDrillScore()
+  const nextOutsButtonRef = useRef<HTMLButtonElement>(null)
   const safeOuts = Math.max(0, Math.min(OUTS_MAX, Math.round(outs)))
   const flopEquity = flopToRiverEquity(safeOuts)
   const turnEquity = turnToRiverEquity(safeOuts)
@@ -364,6 +365,9 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
     }
 
     outsDrill.check(outsDrillVerdict === 'hit')
+    // The answer field and the check button lock with the spot, and a browser drops the focus
+    // of a control that gets disabled onto the page body: keep a keyboard user in place.
+    nextOutsButtonRef.current?.focus()
   }
 
   function nextOutsDrillRound() {
@@ -688,7 +692,12 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                   >
                     Проверить
                   </button>
-                  <button className="mode-chip" onClick={nextOutsDrillRound} type="button">
+                  <button
+                    className="mode-chip"
+                    onClick={nextOutsDrillRound}
+                    ref={nextOutsButtonRef}
+                    type="button"
+                  >
                     Новый спот
                   </button>
                 </div>
@@ -714,72 +723,74 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                   : ''}
               </p>
 
-              {outsDrill.checked && outsDrillGuess !== null ? (
-                <article
-                  className={
-                    outsDrillVerdict === 'hit'
-                      ? 'result-card quick-drill-result success'
-                      : 'result-card quick-drill-result'
-                  }
-                >
-                  <p className="card-label">{drillVerdictLabels[outsDrillVerdict]}</p>
-                  <h3>{formatPercent(outsDrillEquity)}</h3>
-                  <p>
-                    Твой ответ: <strong>{formatDecimal(outsDrillGuess)}%</strong>, ошибка около{' '}
-                    <strong>{formatDecimal(outsDrillDifference)} п.п.</strong>{' '}
-                    Быстрое правило даёт <strong>{formatInteger(outsDrillRule)}%</strong>.
-                  </p>
-                  <div className="quick-drill-solution" aria-label="Решение по аутам">
-                    <p className="card-label">Решение по алгоритму</p>
-                    {outsDrillSpot.street === 'flop' ? (
-                      <ol>
-                        <li>
-                          На флопе до ривера две карты, поэтому сначала считаем шанс не
-                          попасть: <strong>47 − {formatInteger(outsDrillSpot.outs)}</strong>{' '}
-                          из 47 карт на тёрне и{' '}
-                          <strong>46 − {formatInteger(outsDrillSpot.outs)}</strong> из 46 на
-                          ривере.
-                        </li>
-                        <li>
-                          Вероятность промаха:{' '}
-                          <strong>
-                            ({formatInteger(47 - outsDrillSpot.outs)} / 47) × (
-                            {formatInteger(46 - outsDrillSpot.outs)} / 46)
-                          </strong>
-                          .
-                        </li>
-                        <li>
-                          Equity = 1 − промах {percentSign(outsDrillEquity)}{' '}
-                          <strong>{formatPercent(outsDrillEquity)}</strong>.
-                          Правило 4/2 даёт ориентир{' '}
-                          <strong>{formatInteger(outsDrillRule)}%</strong>.
-                        </li>
-                      </ol>
-                    ) : (
-                      <ol>
-                        <li>
-                          На тёрне осталась одна карта, в колоде условно{' '}
-                          <strong>46</strong> неизвестных карт.
-                        </li>
-                        <li>
-                          Equity = outs / 46 ={' '}
-                          <strong>
-                            {formatInteger(outsDrillSpot.outs)} / 46
-                          </strong>
-                          .
-                        </li>
-                        <li>
-                          В процентах: {formatInteger(outsDrillSpot.outs)} / 46{' '}
-                          {percentSign(outsDrillEquity)}{' '}
-                          <strong>{formatPercent(outsDrillEquity)}</strong>.
-                          Быстрое правило 2× даёт{' '}
-                          <strong>{formatInteger(outsDrillRule)}%</strong>.
-                        </li>
-                      </ol>
-                    )}
-                  </div>
-                </article>
-              ) : null}
+              <div aria-atomic="true" aria-live="polite" className="quick-drill-live">
+                {outsDrill.checked && outsDrillGuess !== null ? (
+                  <article
+                    className={
+                      outsDrillVerdict === 'hit'
+                        ? 'result-card quick-drill-result success'
+                        : 'result-card quick-drill-result'
+                    }
+                  >
+                    <p className="card-label">{drillVerdictLabels[outsDrillVerdict]}</p>
+                    <h3>{formatPercent(outsDrillEquity)}</h3>
+                    <p>
+                      Твой ответ: <strong>{formatDecimal(outsDrillGuess)}%</strong>, ошибка около{' '}
+                      <strong>{formatDecimal(outsDrillDifference)} п.п.</strong>{' '}
+                      Быстрое правило даёт <strong>{formatInteger(outsDrillRule)}%</strong>.
+                    </p>
+                    <div className="quick-drill-solution" aria-label="Решение по аутам">
+                      <p className="card-label">Решение по алгоритму</p>
+                      {outsDrillSpot.street === 'flop' ? (
+                        <ol>
+                          <li>
+                            На флопе до ривера две карты, поэтому сначала считаем шанс не
+                            попасть: <strong>47 − {formatInteger(outsDrillSpot.outs)}</strong>{' '}
+                            из 47 карт на тёрне и{' '}
+                            <strong>46 − {formatInteger(outsDrillSpot.outs)}</strong> из 46 на
+                            ривере.
+                          </li>
+                          <li>
+                            Вероятность промаха:{' '}
+                            <strong>
+                              ({formatInteger(47 - outsDrillSpot.outs)} / 47) × (
+                              {formatInteger(46 - outsDrillSpot.outs)} / 46)
+                            </strong>
+                            .
+                          </li>
+                          <li>
+                            Equity = 1 − промах {percentSign(outsDrillEquity)}{' '}
+                            <strong>{formatPercent(outsDrillEquity)}</strong>.
+                            Правило 4/2 даёт ориентир{' '}
+                            <strong>{formatInteger(outsDrillRule)}%</strong>.
+                          </li>
+                        </ol>
+                      ) : (
+                        <ol>
+                          <li>
+                            На тёрне осталась одна карта, в колоде условно{' '}
+                            <strong>46</strong> неизвестных карт.
+                          </li>
+                          <li>
+                            Equity = outs / 46 ={' '}
+                            <strong>
+                              {formatInteger(outsDrillSpot.outs)} / 46
+                            </strong>
+                            .
+                          </li>
+                          <li>
+                            В процентах: {formatInteger(outsDrillSpot.outs)} / 46{' '}
+                            {percentSign(outsDrillEquity)}{' '}
+                            <strong>{formatPercent(outsDrillEquity)}</strong>.
+                            Быстрое правило 2× даёт{' '}
+                            <strong>{formatInteger(outsDrillRule)}%</strong>.
+                          </li>
+                        </ol>
+                      )}
+                    </div>
+                  </article>
+                ) : null}
+              </div>
             </div>
           </section>
 

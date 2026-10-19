@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
 import { drillVerdictLabels, judgeDrillAnswer, useDrillScore } from '../lib/drills'
@@ -124,6 +124,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
   const [inventoryDrillIndex, setInventoryDrillIndex] = useState(0)
   const [inventoryDrillGuess, setInventoryDrillGuess] = useState<number | null>(null)
   const inventoryDrill = useDrillScore()
+  const nextInventoryButtonRef = useRef<HTMLButtonElement>(null)
 
   const inventory = calculateIgorInventory(
     igorPot,
@@ -194,6 +195,9 @@ export function IgorMode({ displayMode }: IgorModeProps) {
     }
 
     inventoryDrill.check(inventoryDrillVerdict === 'hit')
+    // The answer field and the check button lock with the spot, and a browser drops the focus
+    // of a control that gets disabled onto the page body: keep a keyboard user in place.
+    nextInventoryButtonRef.current?.focus()
   }
 
   function nextInventoryDrillRound() {
@@ -598,7 +602,12 @@ export function IgorMode({ displayMode }: IgorModeProps) {
               >
                 Проверить
               </button>
-              <button className="mode-chip" onClick={nextInventoryDrillRound} type="button">
+              <button
+                className="mode-chip"
+                onClick={nextInventoryDrillRound}
+                ref={nextInventoryButtonRef}
+                type="button"
+              >
                 Новый спот
               </button>
             </div>
@@ -619,88 +628,90 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             )}
           </p>
 
-          {inventoryDrill.checked && inventoryDrillGuess !== null ? (
-            <article
-              className={
-                inventoryDrillVerdict === 'hit'
-                  ? 'result-card quick-drill-result success'
-                  : 'result-card quick-drill-result'
-              }
-            >
-              <p className="card-label">{drillVerdictLabels[inventoryDrillVerdict]}</p>
-              <h3>{formatDecimal(inventoryDrillAnswer)}</h3>
-              <p>
-                Твой ответ: <strong>{formatDecimal(inventoryDrillGuess)}</strong>, ошибка около{' '}
-                <strong>{formatDecimal(inventoryDrillDifference)}</strong> комбо.
-              </p>
-              <div className="quick-drill-solution" aria-label="Решение value bluff">
-                <p className="card-label">Решение по алгоритму</p>
-                {inventoryDrillSpot.knownMode === 'value' ? (
-                  <ol>
-                    <li>
-                      Сначала считаем bluff на 1 value:{' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.bet)} / (
-                        {formatDecimal(inventoryDrillSpot.pot)} +{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)})
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.bet)} /{' '}
-                        {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} ={' '}
-                        {inventoryDrillCoefficient}
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Bluff = value × коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
-                        {inventoryDrillCoefficient}{' '}
-                        {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
-                        {formatDecimal(inventoryDrillAnswer)}
-                      </strong>
-                      .
-                    </li>
-                  </ol>
-                ) : (
-                  <ol>
-                    <li>
-                      Сначала считаем value на 1 bluff:{' '}
-                      <strong>
-                        ({formatDecimal(inventoryDrillSpot.pot)} +{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)}) /{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)}
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} /{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)} ={' '}
-                        {inventoryDrillCoefficient}
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Value = bluff × коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
-                        {inventoryDrillCoefficient}{' '}
-                        {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
-                        {formatDecimal(inventoryDrillAnswer)}
-                      </strong>
-                      .
-                    </li>
-                  </ol>
-                )}
-              </div>
-            </article>
-          ) : null}
+          <div aria-atomic="true" aria-live="polite" className="quick-drill-live">
+            {inventoryDrill.checked && inventoryDrillGuess !== null ? (
+              <article
+                className={
+                  inventoryDrillVerdict === 'hit'
+                    ? 'result-card quick-drill-result success'
+                    : 'result-card quick-drill-result'
+                }
+              >
+                <p className="card-label">{drillVerdictLabels[inventoryDrillVerdict]}</p>
+                <h3>{formatDecimal(inventoryDrillAnswer)}</h3>
+                <p>
+                  Твой ответ: <strong>{formatDecimal(inventoryDrillGuess)}</strong>, ошибка около{' '}
+                  <strong>{formatDecimal(inventoryDrillDifference)}</strong> комбо.
+                </p>
+                <div className="quick-drill-solution" aria-label="Решение value bluff">
+                  <p className="card-label">Решение по алгоритму</p>
+                  {inventoryDrillSpot.knownMode === 'value' ? (
+                    <ol>
+                      <li>
+                        Сначала считаем bluff на 1 value:{' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.bet)} / (
+                          {formatDecimal(inventoryDrillSpot.pot)} +{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)})
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.bet)} /{' '}
+                          {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} ={' '}
+                          {inventoryDrillCoefficient}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Bluff = value × коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
+                          {inventoryDrillCoefficient}{' '}
+                          {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
+                          {formatDecimal(inventoryDrillAnswer)}
+                        </strong>
+                        .
+                      </li>
+                    </ol>
+                  ) : (
+                    <ol>
+                      <li>
+                        Сначала считаем value на 1 bluff:{' '}
+                        <strong>
+                          ({formatDecimal(inventoryDrillSpot.pot)} +{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)}) /{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} /{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)} ={' '}
+                          {inventoryDrillCoefficient}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Value = bluff × коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
+                          {inventoryDrillCoefficient}{' '}
+                          {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
+                          {formatDecimal(inventoryDrillAnswer)}
+                        </strong>
+                        .
+                      </li>
+                    </ol>
+                  )}
+                </div>
+              </article>
+            ) : null}
+          </div>
         </div>
       </section>
 

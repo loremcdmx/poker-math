@@ -1177,6 +1177,7 @@
 }
 
 .slider-scale {
+  container-type: inline-size;
   position: relative;
   height: 1.4em;
   margin-top: 10px;
@@ -3719,9 +3720,11 @@ tbody tr:hover td {
   }
 }
 
-/* Slider scale: eight labels do not fit side by side on a phone ("1%25%"). The minor ones
-   (25, 75, 150) are dropped there; the track keeps all eight ticks. */
-@media (max-width: 420px) {
+/* Slider scale: eight labels need about 450px side by side, narrower they fuse ("1%25%").
+   The minor ones (25, 75, 150) are dropped then; the track keeps all eight ticks. This
+   follows the width of the scale itself, not the viewport: the scale is 359px wide on a 421px
+   phone, and 434px in the two-column desktop at 990px. */
+@container (max-width: 28rem) {
   .slider-scale-mark.minor {
     display: none;
   }

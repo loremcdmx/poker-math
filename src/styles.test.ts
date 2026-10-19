@@ -74,11 +74,21 @@ describe('stylesheet', () => {
     expect(stylesheet).toContain('display=swap')
   })
 
-  it('drops the minor slider labels on a narrow phone', () => {
-    const rule = rulesOf(appCss).find((candidate) => candidate.selector === '.slider-scale-mark.minor')
+  // The labels collide when the slider is narrow, and its width is not the viewport width:
+  // 359px of scale at a 421px phone (gap 0.6px), 434px in the two-column desktop at 990px.
+  // The rule follows the scale's own width; tests/smoke.spec.ts measures the real gaps.
+  it('drops the minor slider labels when the slider scale itself is narrow', () => {
+    const css = withoutComments(appCss)
+    const scale = rulesOf(appCss).find((candidate) => candidate.selector === '.slider-scale')
+    const query = /@container \(max-width: ([\d.]+)rem\)\s*\{\s*\.slider-scale-mark\.minor\s*\{([^}]*)\}/.exec(
+      css,
+    )
 
-    expect(rule?.body).toMatch(/display:\s*none/)
-    expect(withoutComments(appCss)).toMatch(/@media \(max-width: 420px\)\s*\{\s*\.slider-scale-mark\.minor/)
+    expect(scale?.body).toMatch(/container-type:\s*inline-size/)
+    expect(query?.[2]).toMatch(/display:\s*none/)
+    // 448px at the default font size: 8px between "1%" and "25%" at the edge.
+    expect(Number(query?.[1])).toBeGreaterThanOrEqual(28)
+    expect(css).not.toMatch(/@media \(max-width: 420px\)\s*\{\s*\.slider-scale-mark\.minor/)
   })
 
   it('does not let a flex basis turn into the height of a drill or Igor field on a phone', () => {

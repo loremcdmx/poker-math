@@ -297,6 +297,50 @@ test('keyboard focus is visible on the active tab, the pressed toggle and a pres
   }
 })
 
+// The answer field and «Проверить» lock once a spot is checked, and a browser then drops the
+// focus on <body>: a keyboard user lost their place and heard no verdict.
+const DRILLS = [
+  { answer: '43', field: 'Твой ответ, %', scope: '#quick-drill', tab: 'Формулы шансов' },
+  { answer: '35', field: 'Твой ответ, %', scope: '.combo-outs-drill', tab: 'Комбинаторика' },
+  { answer: '4', field: /^Твой ответ, (bluff|value)$/, scope: '.igor-inventory-drill', tab: 'Режим Игоря' },
+]
+
+for (const drill of DRILLS) {
+  test(`${drill.tab}: after a drill answer is checked the keyboard stays on «Новый спот»`, async ({
+    page,
+  }) => {
+    await openTab(page, drill.tab)
+
+    const scope = page.locator(drill.scope)
+    const answer = scope.getByRole('textbox', { name: drill.field })
+    const next = scope.getByRole('button', { name: 'Новый спот' })
+    const verdict = scope.locator('.quick-drill-live')
+
+    await expect(verdict).toHaveAttribute('aria-live', 'polite')
+    await expect(verdict).toHaveText('')
+
+    // The one focus() is only the way in; everything after it is key presses.
+    await answer.scrollIntoViewIfNeeded()
+    await answer.focus()
+    await page.keyboard.type(drill.answer)
+    await page.keyboard.press('Enter')
+
+    await expect(verdict).toContainText('Попал')
+    await expect(answer).toBeDisabled()
+    await expect(next).toBeFocused()
+    expect(await next.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
+
+    // The next spot is one more key press away, and the answer is one Shift+Tab back.
+    await page.keyboard.press('Enter')
+    await expect(answer).toBeEnabled()
+    await expect(verdict).toHaveText('')
+    await expect(next).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(answer).toBeFocused()
+  })
+}
+
 for (const width of [320, 390]) {
   test(`board picker buttons are real tap targets at ${width}px`, async ({ browser }) => {
     const context = await browser.newContext({
@@ -343,8 +387,21 @@ test('the drill answer field is a compact row under its label on a phone', async
   await context.close()
 })
 
-for (const width of [320, 360, 390]) {
-  test(`slider scale labels do not overlap at ${width}px`, async ({ browser }) => {
+// The marks are positioned by the slider's own width, which depends on the layout (a panel
+// with padding, one column up to 980px, two columns above), not on the viewport alone. The
+// widths include the large iPhones (430, 440) and the two-column desktop where the slider is
+// narrow again (990-1024).
+const SLIDER_SCALE_WIDTHS = [
+  320, 360, 390, 412, 421, 430, 440, 450, 460, 480, 500, 540, 768, 990, 1000, 1024, 1440,
+]
+// "1%25%" is a gap of about 1px: labels this close read as one. A web font that fails to load
+// falls back to a wider face and takes up to about 2px off the gap.
+const MIN_SLIDER_LABEL_GAP = 4
+
+for (const width of SLIDER_SCALE_WIDTHS) {
+  test(`slider scale labels keep a ${MIN_SLIDER_LABEL_GAP}px gap at ${width}px`, async ({
+    browser,
+  }) => {
     const context = await browser.newContext({ viewport: { height: 844, width } })
     const page = await context.newPage()
 
@@ -364,7 +421,7 @@ for (const width of [320, 360, 390]) {
       expect(
         marks[index].left - marks[index - 1].right,
         `${marks[index - 1].text} and ${marks[index].text}`,
-      ).toBeGreaterThanOrEqual(0)
+      ).toBeGreaterThanOrEqual(MIN_SLIDER_LABEL_GAP)
     }
 
     await context.close()

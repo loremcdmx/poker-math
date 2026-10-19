@@ -440,6 +440,54 @@ describe('IgorMode drill', () => {
     expect(drillStreak()).toBe('1')
   })
 
+  // The field and the button lock once a spot is checked; the browser then drops the focus
+  // on <body>, and a keyboard user loses their place.
+  it('keeps the keyboard on «Новый спот» after the answer is checked with Enter', async () => {
+    const user = userEvent.setup()
+
+    render(<IgorMode displayMode="percent" />)
+
+    await user.type(drillAnswer(), '4{Enter}')
+
+    expect(screen.getByText('Попал')).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Новый спот' }))
+  })
+
+  it('keeps the keyboard on «Новый спот» after «Проверить» is pressed with the keyboard', async () => {
+    const user = userEvent.setup()
+
+    render(<IgorMode displayMode="percent" />)
+
+    await user.type(drillAnswer(), '4')
+    screen.getByRole('button', { name: 'Проверить' }).focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByText('Попал')).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Новый спот' }))
+  })
+
+  it('announces the verdict in a polite live region that is already on the page', async () => {
+    const user = userEvent.setup()
+
+    render(<IgorMode displayMode="percent" />)
+
+    const live = section('.igor-inventory-drill .quick-drill-live')
+
+    expect(live).toHaveAttribute('aria-live', 'polite')
+    expect(live).toBeEmptyDOMElement()
+
+    await user.type(drillAnswer(), '4{Enter}')
+
+    expect(section('.igor-inventory-drill .quick-drill-live')).toBe(live)
+    expect(live).toContainElement(section('.quick-drill-result'))
+    expect(live).toHaveTextContent('Попал')
+    expect(live).toHaveTextContent('12 × 1/3 = 4')
+
+    await goToSpot(user, 0, 1)
+
+    expect(live).toBeEmptyDOMElement()
+  })
+
   it('does not fill in the answer for the next spot', async () => {
     const user = userEvent.setup()
 
