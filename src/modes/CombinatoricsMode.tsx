@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as Re
 import { BoardPicker } from '../components/BoardPicker'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
-import { formatInteger, formatShare } from '../lib/formatters'
+import { formatDecimal, formatInteger, formatPercent, formatShare } from '../lib/formatters'
 import {
   analyzeRange,
   getBackdoorLabel,
@@ -457,7 +457,7 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                   Точно <strong>{formatShare(flopEquity, displayMode, 12)}</strong>. Правило
                   держится {Math.abs(flopDelta) < 0.05
                     ? 'идеально'
-                    : `с погрешностью ~${Math.abs(flopDelta).toFixed(1)}%`}
+                    : `с погрешностью ~${formatPercent(Math.abs(flopDelta) / 100)}`}
                   {flopDelta > 0 ? ' (приближение завышает)' : flopDelta < 0 ? ' (приближение занижает)' : ''}.
                 </p>
               </article>
@@ -468,7 +468,7 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                   Точно <strong>{formatShare(turnEquity, displayMode, 12)}</strong>. Правило
                   держится {Math.abs(turnDelta) < 0.05
                     ? 'идеально'
-                    : `с погрешностью ~${Math.abs(turnDelta).toFixed(1)}%`}
+                    : `с погрешностью ~${formatPercent(Math.abs(turnDelta) / 100)}`}
                   {turnDelta > 0 ? ' (приближение завышает)' : turnDelta < 0 ? ' (приближение занижает)' : ''}.
                 </p>
               </article>
@@ -573,7 +573,7 @@ export function CombinatoricsMode({ displayMode }: CombinatoricsModeProps) {
                   <h3>{formatShare(outsDrillEquity, 'percent', 12)}</h3>
                   <p>
                     Твой ответ: <strong>{formatShare(outsDrillGuess / 100, 'percent')}</strong>,
-                    ошибка около <strong>{outsDrillDifference.toFixed(1)} п.п.</strong>.
+                    ошибка около <strong>{formatDecimal(outsDrillDifference)} п.п.</strong>{' '}
                     Быстрое правило даёт <strong>{formatInteger(outsDrillRule)}%</strong>.
                   </p>
                   <div className="quick-drill-solution" aria-label="Решение по аутам">

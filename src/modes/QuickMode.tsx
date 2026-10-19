@@ -2,16 +2,25 @@ import { useMemo, useState } from 'react'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
 import {
+  drillVerdictLabels,
+  judgeDrillAnswer,
+  quickDrillSizes,
+  useDrillScore,
+} from '../lib/drills'
+import {
   describeRatioAccuracy,
   formatBetLabel,
+  formatDecimal,
   formatExactRatio,
+  formatFractionOf,
   formatInteger,
+  formatPercent,
   formatRatio,
-  formatShare,
   pluralizeRu,
 } from '../lib/formatters'
 import {
   calculateMetrics,
+  cleanFloat,
   quickPresetSizes,
   type DisplayMode,
 } from '../lib/pokerMath'
@@ -30,15 +39,50 @@ const quickHeroActions = [
   { label: 'К шпаргалке', href: '#quick-cheatsheet' },
 ]
 
-const RATIO_ERROR_THRESHOLD_PERCENT = 0.5
-
 const BET_SLIDER_MIN = 1
 const BET_SLIDER_MAX = 300
 const BET_SLIDER_TICKS = [1, 25, 50, 75, 100, 150, 200, 300] as const
-const drillBetPool = [25, 33, 40, 50, 66, 75, 100, 125, 150, 200] as const
+const DRILL_TOLERANCE_POINTS = 1.5
+
+type QuickMetrics = ReturnType<typeof calculateMetrics>
 
 function sliderPositionPercent(value: number) {
   return ((value - BET_SLIDER_MIN) / (BET_SLIDER_MAX - BET_SLIDER_MIN)) * 100
+}
+
+/**
+ * FE, MDF and bluff share of one bet. Percent mode prints the exact value. Fraction mode
+ * prints the fraction that the on-screen mnemonic ("риск 3, награда 8") gives, so the
+ * numbers on one screen agree and add up, with "≈" in front when the bet itself had to be
+ * rounded to that fraction.
+ */
+function formatMetricShare(
+  metrics: QuickMetrics,
+  kind: 'bluff' | 'fe' | 'mdf',
+  mode: DisplayMode,
+) {
+  if (mode === 'percent') {
+    return formatPercent(
+      kind === 'fe' ? metrics.breakEvenFe : kind === 'mdf' ? metrics.mdf : metrics.bluffShare,
+    )
+  }
+
+  const fraction =
+    kind === 'fe'
+      ? metrics.feFraction
+      : kind === 'mdf'
+        ? metrics.mdfFraction
+        : metrics.bluffShareFraction
+
+  return formatFractionOf(fraction, !metrics.betFractionExact)
+}
+
+function formatMetricRatio(metrics: QuickMetrics) {
+  return formatRatio(
+    metrics.valueToBluff.numerator,
+    metrics.valueToBluff.denominator,
+    !metrics.betFractionExact,
+  )
 }
 
 export function QuickMode({
@@ -46,41 +90,52 @@ export function QuickMode({
   displayMode,
   onBetPercentChange,
 }: QuickModeProps) {
-  const [drillBetPercent, setDrillBetPercent] = useState(75)
-  const [drillGuess, setDrillGuess] = useState(33)
-  const [drillChecked, setDrillChecked] = useState(false)
-  const [drillStreak, setDrillStreak] = useState(0)
+  const [drillMultiple, setDrillMultiple] = useState<number>(0.75)
+  const [drillGuess, setDrillGuess] = useState<number | null>(null)
+  const drill = useDrillScore()
   const betMultiple = betPercent / 100
   const metrics = calculateMetrics(betMultiple)
-  const drillMetrics = useMemo(
-    () => calculateMetrics(drillBetPercent / 100),
-    [drillBetPercent],
-  )
-  const exactValueToBluff = (1 + betMultiple) / betMultiple
+  const betIsRounded = !metrics.betFractionExact
+  const approxMark = betIsRounded ? '≈ ' : ''
+  const drillMetrics = useMemo(() => calculateMetrics(drillMultiple), [drillMultiple])
   const ratioAccuracy = describeRatioAccuracy(
     metrics.valueToBluff.numerator,
     metrics.valueToBluff.denominator,
-    exactValueToBluff,
+    metrics.valuePerBluff,
   )
-  const showRatioAccuracy = ratioAccuracy.errorPercent >= RATIO_ERROR_THRESHOLD_PERCENT
-  const drillDifference = Math.abs(drillMetrics.breakEvenFe * 100 - drillGuess)
-  const drillSolved = drillDifference <= 1.5
+  const feText = formatMetricShare(metrics, 'fe', displayMode)
+  const mdfText = formatMetricShare(metrics, 'mdf', displayMode)
+  const ratioText = formatMetricRatio(metrics)
+  // Percent mode rounds FE and MDF one by one, so the printed pair can miss 100% by a tenth.
+  const percentSumExact =
+    Math.abs(
+      Math.round(metrics.breakEvenFe * 1000) / 10 + Math.round(metrics.mdf * 1000) / 10 - 100,
+    ) < 1e-9
+  const drillAnswer = drillMetrics.breakEvenFe * 100
+  const drillDifference = drillGuess === null ? 0 : Math.abs(drillAnswer - drillGuess)
+  const drillVerdict = judgeDrillAnswer(drillDifference, DRILL_TOLERANCE_POINTS)
   const drillRisk = drillMetrics.betFraction.numerator
   const drillReward = drillMetrics.betFraction.denominator
   const drillTotalParts = drillRisk + drillReward
+  // The percent is printed to a tenth; "=" is only true when nothing was rounded off.
+  const drillAnswerIsRounded =
+    Math.abs(drillMetrics.breakEvenFe * 1000 - Math.round(drillMetrics.breakEvenFe * 1000)) > 1e-7
 
   function nextDrillRound() {
-    const nextOptions = drillBetPool.filter((size) => size !== drillBetPercent)
-    const nextBet = nextOptions[Math.floor(Math.random() * nextOptions.length)] ?? drillBetPool[0]
+    const nextOptions = quickDrillSizes.filter((size) => Math.abs(size - drillMultiple) > 1e-9)
+    const nextBet = nextOptions[Math.floor(Math.random() * nextOptions.length)] ?? quickDrillSizes[0]
 
-    setDrillBetPercent(nextBet)
-    setDrillGuess(0)
-    setDrillChecked(false)
+    setDrillMultiple(nextBet)
+    setDrillGuess(null)
+    drill.startNextRound()
   }
 
   function checkDrill() {
-    setDrillChecked(true)
-    setDrillStreak((currentStreak) => (drillSolved ? currentStreak + 1 : 0))
+    if (drillGuess === null) {
+      return
+    }
+
+    drill.check(drillVerdict === 'hit')
   }
 
   return (
@@ -88,7 +143,7 @@ export function QuickMode({
       <header className="hero-panel surface quick-hero">
         <div className="hero-copy">
           <p className="eyebrow">Быстрый калькулятор</p>
-          <h1>Ставка за секунду: сколько фолдов нужно и какой колл ты даешь.</h1>
+          <h1>Ставка за секунду: сколько фолдов нужно и какой колл ты даёшь.</h1>
           <p className="hero-text">
             Один сайзинг сразу отвечает на три вопроса: <span>breakeven FE</span>,
             какие <span>pot odds</span> получает колл и сколько{' '}
@@ -111,32 +166,37 @@ export function QuickMode({
           <div className="focus-equation">
             <span>Мнемоника</span>
             <strong>
-              риск {metrics.betFraction.numerator}, награда {metrics.betFraction.denominator}
+              {approxMark}риск {metrics.betFraction.numerator}, награда{' '}
+              {metrics.betFraction.denominator}
             </strong>
             <p>
-              FE = {metrics.betFraction.numerator}/
-              {metrics.betFraction.denominator + metrics.betFraction.numerator}, MDF ={' '}
-              {metrics.betFraction.denominator}/
-              {metrics.betFraction.denominator + metrics.betFraction.numerator}
+              FE {betIsRounded ? '≈' : '='} {metrics.feFraction.numerator}/
+              {metrics.feFraction.denominator}, MDF {betIsRounded ? '≈' : '='}{' '}
+              {metrics.mdfFraction.numerator}/{metrics.mdfFraction.denominator}
             </p>
+            {betIsRounded ? (
+              <p className="mnemonic-note">
+                Ставка {formatBetLabel(betMultiple, 'percent')} округлена до{' '}
+                {formatBetLabel(
+                  metrics.betFraction.numerator / metrics.betFraction.denominator,
+                  'fraction',
+                )}
+                .{displayMode === 'fraction' ? ' Точные цифры — в режиме процентов.' : ''}
+              </p>
+            ) : null}
           </div>
           <div className="focus-metrics">
             <div>
               <span>Фолдов нужно</span>
-              <strong>{formatShare(metrics.breakEvenFe, displayMode)}</strong>
+              <strong>{feText}</strong>
             </div>
             <div>
-              <span>Value на 1 bluff</span>
-              <strong>
-                {formatRatio(
-                  metrics.valueToBluff.numerator,
-                  metrics.valueToBluff.denominator,
-                )}
-              </strong>
+              <span>Value : bluff</span>
+              <strong>{ratioText}</strong>
             </div>
             <div>
               <span>Защита MDF</span>
-              <strong>{formatShare(metrics.mdf, displayMode)}</strong>
+              <strong>{mdfText}</strong>
             </div>
           </div>
         </div>
@@ -154,14 +214,20 @@ export function QuickMode({
               className="number-field bet-percent-field"
               inputMax={300}
               inputMin={1}
+              integer
               label="Ставка, % банка"
-              onValueChange={(value) => onBetPercentChange(Math.round(value))}
+              onValueChange={onBetPercentChange}
               sanitizeMax={300}
               sanitizeMin={1}
               step={1}
-              value={betPercent}
+              value={cleanFloat(Math.round(betPercent * 100) / 100)}
             />
           </div>
+
+          <p className="input-hint">
+            В поле считаются целые проценты от 1 до 300. Кнопки ниже ставят точную долю банка:
+            1/3 — это 33,33…%, а не 33%.
+          </p>
 
           <div className="slider-block">
             <div className="slider-track-wrap">
@@ -202,7 +268,7 @@ export function QuickMode({
 
           <div className="preset-grid">
             {quickPresetSizes.map((size) => {
-              const isActive = Math.abs(size - betMultiple) < 0.005
+              const isActive = Math.abs(size - betMultiple) < 1e-6
 
               return (
                 <button
@@ -212,7 +278,9 @@ export function QuickMode({
                   type="button"
                 >
                   <span>{formatBetLabel(size, displayMode)}</span>
-                  <small>{formatShare(calculateMetrics(size).breakEvenFe, displayMode)} фолдов нужно</small>
+                  <small>
+                    {formatMetricShare(calculateMetrics(size), 'fe', displayMode)} фолдов нужно
+                  </small>
                 </button>
               )
             })}
@@ -233,13 +301,13 @@ export function QuickMode({
         <section className="summary-grid jump-target" id="quick-summary">
           <article className="result-card primary">
             <p className="card-label">Фолдов нужно для нуля</p>
-            <h3>{formatShare(metrics.breakEvenFe, displayMode)}</h3>
+            <h3>{feText}</h3>
             <p>
-              Мнемоника: ставка должна проходить{' '}
+              Мнемоника{betIsRounded ? ' (приближённо)' : ''}: ставка должна проходить{' '}
               <strong>{metrics.feFraction.numerator}</strong>{' '}
               {pluralizeRu(metrics.feFraction.numerator, ['раз', 'раза', 'раз'])} из{' '}
               <strong>{metrics.feFraction.denominator}</strong>. Обратная сторона той же
-              дроби: <strong>MDF {formatShare(metrics.mdf, displayMode)}</strong>.
+              дроби: <strong>MDF {mdfText}</strong>.
             </p>
             <p className="card-footnote">
               MDF (minimum defense frequency) — минимальная доля диапазона, которую надо
@@ -249,16 +317,11 @@ export function QuickMode({
 
           <article className="result-card">
             <p className="card-label">Колл и value:bluff</p>
-            <h3>
-              {formatRatio(
-                metrics.valueToBluff.numerator,
-                metrics.valueToBluff.denominator,
-              )}
-            </h3>
-            {showRatioAccuracy ? (
+            <h3>{ratioText}</h3>
+            {betIsRounded ? (
               <p className="ratio-exact">
                 точно {formatExactRatio(ratioAccuracy.exactValue)}, погрешность{' '}
-                ~{ratioAccuracy.errorPercent.toFixed(1)}%
+                ~{formatDecimal(ratioAccuracy.errorPercent)}%
               </p>
             ) : null}
             <p>
@@ -266,7 +329,8 @@ export function QuickMode({
               <strong>(банк + ставка) : ставка</strong>.
             </p>
             <p className="card-footnote">
-              Для колла это: доплатить <strong>{metrics.valueToBluff.denominator}</strong>,
+              {betIsRounded ? 'Приближённо. ' : ''}Для колла это: доплатить{' '}
+              <strong>{metrics.valueToBluff.denominator}</strong>,
               чтобы выиграть <strong>{metrics.valueToBluff.numerator}</strong>{' '}
               {pluralizeRu(metrics.valueToBluff.numerator, ['часть', 'части', 'частей'])}.
               Для river-баланса это: держать{' '}
@@ -277,7 +341,7 @@ export function QuickMode({
 
           <article className="result-card">
             <p className="card-label">Блефов в ставке</p>
-            <h3>{formatShare(metrics.bluffShare, displayMode)}</h3>
+            <h3>{formatMetricShare(metrics, 'bluff', displayMode)}</h3>
             <p>
               Это доля блефов в беттинг-рейндже, а не процент фолдов, который нужен. На
               ривере эта же цифра равна <strong>equity без FE</strong>.
@@ -301,63 +365,79 @@ export function QuickMode({
         <div className="summary-grid compact-summary">
           <article className="result-card primary">
             <p className="card-label">Сайзинг в задаче</p>
-            <h3>{formatBetLabel(drillBetPercent / 100, displayMode)}</h3>
+            <h3>{formatBetLabel(drillMultiple, displayMode)}</h3>
             <p>Назови долю фолдов, которая нужна чистому блефу для нуля.</p>
           </article>
           <article className="result-card">
             <p className="card-label">Серия</p>
-            <h3>{formatInteger(drillStreak)}</h3>
-            <p>Считается только если попадаешь в ответ с точностью примерно до 1,5 п.п.</p>
+            <h3>{formatInteger(drill.streak)}</h3>
+            <p>
+              Спот засчитывается один раз, с первой проверки, если ответ попал примерно в 1,5
+              п.п.
+            </p>
           </article>
         </div>
 
-        <div className="quick-drill-controls">
+        <form
+          className="quick-drill-controls"
+          onSubmit={(event) => {
+            event.preventDefault()
+            checkDrill()
+          }}
+        >
           <EditableNumberField
             ariaLabel="Drill fold equity guess"
             className="number-field compact-field"
+            disabled={drill.checked}
             inputMax={100}
             inputMin={0}
             label="Твой ответ, %"
-            onValueChange={(value) => {
-              setDrillGuess(value)
-              if (drillChecked) {
-                setDrillChecked(false)
-              }
-            }}
+            onValueChange={setDrillGuess}
+            placeholder="впиши свой ответ"
             sanitizeMax={100}
             sanitizeMin={0}
             value={drillGuess}
           />
 
           <div className="quick-drill-actions">
-            <button className="mode-chip active" onClick={checkDrill} type="button">
+            <button
+              className="mode-chip active"
+              disabled={drillGuess === null || drill.checked}
+              type="submit"
+            >
               Проверить
             </button>
             <button className="mode-chip" onClick={nextDrillRound} type="button">
               Новый спот
             </button>
           </div>
-        </div>
+        </form>
 
         <p className="igor-summary">
           Подсказка без спойлера: сначала переведи ставку в <strong>риск за награду</strong>, а
           потом прочитай FE как <strong>risk / (risk + reward)</strong>.
         </p>
 
-        {drillChecked ? (
-          <article className={drillSolved ? 'result-card quick-drill-result success' : 'result-card quick-drill-result'}>
-            <p className="card-label">{drillSolved ? 'Попал' : 'Мимо, но близко'}</p>
-            <h3>{formatShare(drillMetrics.breakEvenFe, 'percent')}</h3>
+        {drill.checked && drillGuess !== null ? (
+          <article
+            className={
+              drillVerdict === 'hit'
+                ? 'result-card quick-drill-result success'
+                : 'result-card quick-drill-result'
+            }
+          >
+            <p className="card-label">{drillVerdictLabels[drillVerdict]}</p>
+            <h3>{formatPercent(drillMetrics.breakEvenFe)}</h3>
             <p>
-              Твой ответ: <strong>{formatShare(drillGuess / 100, 'percent')}</strong>, ошибка около{' '}
-              <strong>{drillDifference.toFixed(1)} п.п.</strong>. Для этого сайзинга MDF будет{' '}
-              <strong>{formatShare(drillMetrics.mdf, displayMode)}</strong>.
+              Твой ответ: <strong>{formatDecimal(drillGuess)}%</strong>, ошибка около{' '}
+              <strong>{formatDecimal(drillDifference)} п.п.</strong> Для этого сайзинга MDF
+              будет <strong>{formatMetricShare(drillMetrics, 'mdf', displayMode)}</strong>.
             </p>
             <div className="quick-drill-solution" aria-label="Решение по алгоритму">
               <p className="card-label">Решение по алгоритму</p>
               <ol>
                 <li>
-                  Сайзинг {formatBetLabel(drillBetPercent / 100, displayMode)} читаем как риск{' '}
+                  Сайзинг {formatBetLabel(drillMultiple, displayMode)} читаем как риск{' '}
                   <strong>{formatInteger(drillRisk)}</strong> за награду{' '}
                   <strong>{formatInteger(drillReward)}</strong>.
                 </li>
@@ -372,8 +452,8 @@ export function QuickMode({
                 <li>
                   FE = risk / (risk + reward) ={' '}
                   <strong>
-                    {formatInteger(drillRisk)} / {formatInteger(drillTotalParts)} ={' '}
-                    {formatShare(drillMetrics.breakEvenFe, 'percent')}
+                    {formatInteger(drillRisk)} / {formatInteger(drillTotalParts)}{' '}
+                    {drillAnswerIsRounded ? '≈' : '='} {formatPercent(drillMetrics.breakEvenFe)}
                   </strong>
                   .
                 </li>
@@ -389,22 +469,17 @@ export function QuickMode({
           <h2>Один и тот же сайзинг одновременно говорит про фолды, колл и баланс.</h2>
           <div className="warning-points">
             <p>
-              <strong>{formatShare(metrics.breakEvenFe, displayMode)}</strong> нужно, чтобы чистый блеф не
+              <strong>{feText}</strong> нужно, чтобы чистый блеф не
               терял деньги.
             </p>
             <p>
-              <strong>{formatShare(metrics.breakEvenFe, displayMode)}</strong> +{' '}
-              <strong>{formatShare(metrics.mdf, displayMode)}</strong> ={' '}
+              <strong>{feText}</strong> + <strong>{mdfText}</strong>{' '}
+              {displayMode === 'percent' && !percentSumExact ? '≈' : '='}{' '}
               <span>{displayMode === 'percent' ? '100%' : '1'}</span>. Помни одну
-              цифру, вторая всегда дополняет ее.
+              цифру, вторая всегда дополняет её.
             </p>
             <p>
-              <strong>
-                {formatRatio(
-                  metrics.valueToBluff.numerator,
-                  metrics.valueToBluff.denominator,
-                )}
-              </strong>{' '}
+              <strong>{ratioText}</strong>{' '}
               читается и как шансы банка на колл, и как <span>value : bluff</span>.
             </p>
           </div>
@@ -447,7 +522,7 @@ export function QuickMode({
             <h2>Популярные сайзинги без калькулятора</h2>
           </div>
           <p className="table-note">
-            Быстрая память для ривера: сколько фолдов нужно, какой колл ты даешь и сколько
+            Быстрая память для ривера: сколько фолдов нужно, какой колл ты даёшь и сколько
             блефов можно держать. Здесь же видно, как FE и MDF дополняют друг друга до 100%.
           </p>
         </div>
@@ -467,20 +542,15 @@ export function QuickMode({
             <tbody>
               {quickPresetSizes.map((size) => {
                 const row = calculateMetrics(size)
-                const isActive = Math.abs(size - betMultiple) < 0.005
+                const isActive = Math.abs(size - betMultiple) < 1e-6
 
                 return (
                   <tr className={isActive ? 'active-row' : undefined} key={size}>
                     <td>{formatBetLabel(size, displayMode)}</td>
-                    <td>{formatShare(row.breakEvenFe, displayMode)}</td>
-                    <td>
-                      {formatRatio(
-                        row.valueToBluff.numerator,
-                        row.valueToBluff.denominator,
-                      )}
-                    </td>
-                    <td>{formatShare(row.bluffShare, displayMode)}</td>
-                    <td>{formatShare(row.mdf, displayMode)}</td>
+                    <td>{formatMetricShare(row, 'fe', displayMode)}</td>
+                    <td>{formatMetricRatio(row)}</td>
+                    <td>{formatMetricShare(row, 'bluff', displayMode)}</td>
+                    <td>{formatMetricShare(row, 'mdf', displayMode)}</td>
                   </tr>
                 )
               })}
@@ -492,10 +562,11 @@ export function QuickMode({
           Сейчас выбрано <strong>{formatBetLabel(betMultiple, displayMode)}</strong>:
           <strong>
             {' '}
+            {approxMark}
             {metrics.valueToBluff.numerator} value / {metrics.valueToBluff.denominator} bluff
           </strong>{' '}
           на ривере, а защищать против такого сайзинга нужно примерно{' '}
-          <strong>{formatShare(metrics.mdf, displayMode)}</strong> диапазона.
+          <strong>{mdfText}</strong> диапазона.
         </p>
       </section>
     </>

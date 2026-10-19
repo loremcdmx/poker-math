@@ -83,7 +83,7 @@ describe('IgorMode persisted state', () => {
 
     expect(getConverter().getByRole('textbox', { name: 'Банк в клиенте' })).toHaveValue('60')
     expect(getConverter().getByRole('textbox', { name: 'Ставка' })).toHaveValue('20')
-    expect(getHeroMetrics()).toHaveTextContent('Колл по шансам25%')
+    expect(getHeroMetrics()).toHaveTextContent('Эквити на колл25%')
     expect(getHeroMetrics()).toHaveTextContent('Блефов на 1 value0,33')
     expect(getHeroMetrics()).toHaveTextContent('Сайзинг50% банка')
     expect(window.localStorage.getItem('pokermath.igor.pot')).toBe('60')
@@ -110,7 +110,7 @@ describe('IgorMode persisted state', () => {
     expect(getConverter().getByRole('textbox', { name: 'Банк до ставки' })).toHaveValue('40')
     expect(getConverter().getByRole('textbox', { name: 'Ставка' })).toHaveValue('20')
     // Pot 40, bet 20: call odds 20 / 80 = 25%, sizing 20 / 40 = 50%.
-    expect(getHeroMetrics()).toHaveTextContent('Колл по шансам25%')
+    expect(getHeroMetrics()).toHaveTextContent('Эквити на колл25%')
     expect(getHeroMetrics()).toHaveTextContent('Сайзинг50% банка')
   })
 
@@ -133,7 +133,7 @@ describe('IgorMode persisted state', () => {
     expectNoBrokenNumbers()
     expect(getConverter().getByRole('textbox', { name: 'Банк до ставки' })).toHaveValue('24')
     expect(getConverter().getByRole('textbox', { name: 'Ставка' })).toHaveValue('19')
-    expect(getHeroMetrics()).toHaveTextContent('Колл по шансам30,6%')
+    expect(getHeroMetrics()).toHaveTextContent('Эквити на колл30,6%')
     expect(getHeroMetrics()).toHaveTextContent('Блефов на 1 value0,44')
     expect(getHeroMetrics()).toHaveTextContent('Сайзинг79,2% банка')
     // The bad value is replaced in storage, not rewritten on every load.
@@ -189,4 +189,63 @@ describe('IgorMode persisted state', () => {
     expect(getConverter().getByRole('textbox', { name: 'Ставка' })).toHaveValue('19')
     expect(getHeroMetrics()).toHaveTextContent('Сайзинг47,5% банка')
   })
+
+  it('restores chip-count sized amounts saved with the widened limit', () => {
+    seedStorage({
+      'pokermath.igor.pot': '900000000',
+      'pokermath.igor.bet': '450000000',
+    })
+
+    render(<IgorMode displayMode="percent" />)
+
+    // 450 000 000 into 900 000 000: 50%, call equity 450 / 1 800 = 25%
+    expect(getConverter().getByRole('textbox', { name: 'Банк до ставки' })).toHaveValue('900000000')
+    expect(getConverter().getByRole('textbox', { name: 'Ставка' })).toHaveValue('450000000')
+    expect(getHeroMetrics()).toHaveTextContent('Эквити на колл25%')
+    expect(getHeroMetrics()).toHaveTextContent('Сайзинг50% банка')
+  })
+
+  it('falls back to the default when a saved amount is above the limit', () => {
+    seedStorage({ 'pokermath.igor.pot': '2000000000' })
+
+    render(<IgorMode displayMode="percent" />)
+
+    expect(getConverter().getByRole('textbox', { name: 'Банк до ставки' })).toHaveValue('24')
+    expect(window.localStorage.getItem('pokermath.igor.pot')).toBe('24')
+  })
+
+  it('falls back to the default when a saved street bet is above the 500% cap of the line builder', () => {
+    seedStorage({
+      'pokermath.igor.line-flop-bet': '600',
+      'pokermath.igor.line-turn-bet': '500',
+    })
+
+    render(<IgorMode displayMode="percent" />)
+
+    const line = document.getElementById('igor-line-builder')
+
+    if (line === null) {
+      throw new Error('igor-line-builder section is missing')
+    }
+
+    expect(within(line).getByRole('textbox', { name: 'Флоп, % банка' })).toHaveValue('33')
+    expect(within(line).getByRole('textbox', { name: 'Тёрн, % банка' })).toHaveValue('500')
+    expect(window.localStorage.getItem('pokermath.igor.line-flop-bet')).toBe('33')
+  })
+
+  it('keeps a client pot that is not above the bet as it was saved and warns', () => {
+    seedStorage({
+      'pokermath.igor.pot-mode': '"client"',
+      'pokermath.igor.pot': '10',
+      'pokermath.igor.bet': '19',
+    })
+
+    render(<IgorMode displayMode="percent" />)
+
+    expect(getConverter().getByRole('textbox', { name: 'Банк в клиенте' })).toHaveValue('10')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(window.localStorage.getItem('pokermath.igor.pot')).toBe('10')
+    expect(document.body).not.toHaveTextContent('NaN')
+  })
 })
+

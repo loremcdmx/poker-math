@@ -45,7 +45,7 @@ test('igor mode mobile layout stays narrow and hero actions are useful', async (
 
   await expect(page.getByText('Пример на цифрах из клиента')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Банк в клиенте' })).toBeVisible()
-  await expect(page.locator('#igor-panel .focus-metrics strong').nth(2)).toHaveText('4/5 банка')
+  await expect(page.locator('#igor-panel .focus-metrics strong').nth(2)).toHaveText('≈ 4/5 банка')
 
   const layout = await page.evaluate(() => ({
     clientWidth: document.documentElement.clientWidth,

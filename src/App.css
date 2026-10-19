@@ -3642,3 +3642,40 @@ tbody tr:hover td {
     font-size: 0.86rem;
   }
 }
+
+/* ================= honest numbers: hints, approximations, warnings ================= */
+
+.field-hint {
+  display: block;
+  width: 100%;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--accent-ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.field-hint.is-invalid {
+  color: #9b2c1f;
+}
+
+.input-hint.is-warning {
+  color: #9b2c1f;
+  font-weight: 600;
+}
+
+.focus-equation .mnemonic-note {
+  margin: 0;
+  font-size: 0.82rem;
+  opacity: 0.8;
+}
+
+.fraction-legend {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  text-align: center;
+}

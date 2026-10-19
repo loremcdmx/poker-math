@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import './App.css'
 import { CombinatoricsMode } from './modes/CombinatoricsMode'
 import { IgorMode } from './modes/IgorMode'
@@ -9,6 +9,12 @@ type AppMode = 'quick' | 'combinatorics' | 'igor'
 
 const VISIBLE_MODES: AppMode[] = ['quick', 'combinatorics', 'igor']
 
+const MODE_TITLES: Record<AppMode, string> = {
+  combinatorics: 'Комбинаторика',
+  igor: 'Режим Игоря',
+  quick: 'Формулы шансов',
+}
+
 function App() {
   const [appMode, setAppMode] = useState<AppMode>('quick')
   const [betPercent, setBetPercent] = useState(50)
@@ -18,6 +24,10 @@ function App() {
     igor: null,
     quick: null,
   })
+
+  useEffect(() => {
+    document.title = `${MODE_TITLES[appMode]} — Poker Math`
+  }, [appMode])
 
   function handleModeTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentMode: AppMode) {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
@@ -115,6 +125,12 @@ function App() {
               </button>
             </div>
           </div>
+          {displayMode === 'fraction' ? (
+            <p className="fraction-legend">
+              ≈ — ближайшая простая дробь, а не точное значение. Точные цифры показывает режим
+              «Проценты».
+            </p>
+          ) : null}
         </div>
       </div>
 

@@ -45,6 +45,35 @@ describe('CombinatoricsMode', () => {
     expect(screen.getByText('FD + стрит-дро')).toBeInTheDocument()
   })
 
+  it('writes the 4 and 2 rule error with a decimal comma', () => {
+    render(<CombinatoricsMode displayMode="percent" />)
+
+    // 9 outs. Flop: exact 378/1081 = 34,97%, the rule says 36%, so it is off by 1,03 points.
+    // Turn: exact 9/46 = 19,57%, the rule says 18%, so it is off by 1,57 points.
+    expect(screen.getByText(/с погрешностью ~1%/)).toBeInTheDocument()
+    expect(screen.getByText(/с погрешностью ~1,6%/)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/погрешностью ~\d\.\d/)
+  })
+
+  it('writes the outs drill error with a decimal comma and a single period', async () => {
+    const user = userEvent.setup()
+
+    render(<CombinatoricsMode displayMode="percent" />)
+
+    const answer = screen.getByRole('textbox', { name: 'Outs equity drill guess' })
+
+    await user.click(answer)
+    await user.clear(answer)
+    await user.type(answer, '30')
+    await user.click(screen.getByRole('button', { name: 'Проверить' }))
+
+    // 34,9676 - 30 = 4,9676
+    const result = document.querySelector('.quick-drill-result')
+
+    expect(result).toHaveTextContent('ошибка около 4,97 п.п. Быстрое правило даёт 36%.')
+    expect(result).not.toHaveTextContent('п.п..')
+  })
+
   it('checks the outs drill and reveals the solution steps', async () => {
     const user = userEvent.setup()
 

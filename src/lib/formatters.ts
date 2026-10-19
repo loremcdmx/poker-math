@@ -1,4 +1,10 @@
-import { approximateFraction, type DisplayMode } from './pokerMath'
+import { approximateFraction, isExactFraction, type DisplayMode, type Fraction } from './pokerMath'
+
+/** Shown instead of a number that cannot be computed (empty input, NaN, Infinity). */
+const NOT_A_NUMBER = '—'
+
+/** Marks every figure that is the nearest simple fraction rather than the value itself. */
+const APPROXIMATE_PREFIX = '≈ '
 
 const percentFormatter = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 0,
@@ -15,22 +21,56 @@ const integerFormatter = new Intl.NumberFormat('ru-RU', {
   maximumFractionDigits: 0,
 })
 
-export function formatPercent(value: number) {
-  return `${percentFormatter.format(value * 100)}%`
+/** A value that rounds to zero must print as 0, never as the "-0" Intl gives for -0.001. */
+function withoutNegativeZero(value: number, digits: number) {
+  const scale = 10 ** digits
+
+  return Math.round(value * scale) === 0 ? 0 : value
 }
 
-export function formatFraction(value: number, maxDenominator = 10) {
-  const fraction = approximateFraction(value, maxDenominator)
-
-  if (fraction.denominator === 1) {
-    return integerFormatter.format(fraction.numerator)
+export function formatPercent(value: number) {
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
   }
 
-  return `${integerFormatter.format(fraction.numerator)}/${integerFormatter.format(
+  return `${percentFormatter.format(withoutNegativeZero(value * 100, 1))}%`
+}
+
+/**
+ * `n/d` for a fraction that was already worked out, with the approximation sign when it
+ * only stands in for the real value.
+ */
+export function formatFractionOf(fraction: Fraction, approximate: boolean) {
+  if (!Number.isFinite(fraction.numerator) || !Number.isFinite(fraction.denominator)) {
+    return NOT_A_NUMBER
+  }
+
+  const prefix = approximate ? APPROXIMATE_PREFIX : ''
+
+  if (fraction.denominator === 1) {
+    return `${prefix}${integerFormatter.format(fraction.numerator)}`
+  }
+
+  return `${prefix}${integerFormatter.format(fraction.numerator)}/${integerFormatter.format(
     fraction.denominator,
   )}`
 }
 
+export function formatFraction(value: number, maxDenominator = 10) {
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
+  const fraction = approximateFraction(value, maxDenominator)
+
+  return formatFractionOf(fraction, !isExactFraction(value, fraction))
+}
+
+/**
+ * Percent mode prints the value rounded to a tenth. Fraction mode prints the nearest
+ * simple fraction and puts "≈" in front of it unless the value is exactly that fraction,
+ * so a rounded fraction is never read as the real number.
+ */
 export function formatShare(value: number, mode: DisplayMode, maxDenominator = 10) {
   if (mode === 'percent') {
     return formatPercent(value)
@@ -39,52 +79,86 @@ export function formatShare(value: number, mode: DisplayMode, maxDenominator = 1
   return formatFraction(value, maxDenominator)
 }
 
-export function formatPotUnits(value: number) {
-  return `${decimalFormatter.format(value)} банка`
-}
-
 export function formatDecimal(value: number) {
-  return decimalFormatter.format(value)
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
+  return decimalFormatter.format(withoutNegativeZero(value, 2))
 }
 
 export function formatInteger(value: number) {
-  return integerFormatter.format(value)
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
+  return integerFormatter.format(withoutNegativeZero(value, 0))
 }
 
 export function formatSheetPercent(value: number) {
-  return percentFormatter.format(value * 100)
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
+  return percentFormatter.format(withoutNegativeZero(value * 100, 1))
 }
 
 export function formatSheetRoundedPercent(value: number) {
-  return integerFormatter.format(value * 100)
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
+  return integerFormatter.format(withoutNegativeZero(value * 100, 0))
 }
 
 export function formatBetLabel(value: number, mode: DisplayMode) {
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
   if (mode === 'percent') {
-    return `${percentFormatter.format(value * 100)}% банка`
+    return `${percentFormatter.format(withoutNegativeZero(value * 100, 1))}% банка`
   }
 
   const fraction = approximateFraction(value, 10)
+  const prefix = isExactFraction(value, fraction) ? '' : APPROXIMATE_PREFIX
 
   if (fraction.denominator === 1) {
-    if (fraction.numerator === 1) {
-      return '1 банк'
-    }
+    const wholePots = integerFormatter.format(fraction.numerator)
 
-    return `${fraction.numerator} банка`
+    return `${prefix}${wholePots} ${pluralizeRu(fraction.numerator, ['банк', 'банка', 'банков'])}`
   }
 
-  return `${fraction.numerator}/${fraction.denominator} банка`
+  return `${prefix}${integerFormatter.format(fraction.numerator)}/${integerFormatter.format(
+    fraction.denominator,
+  )} банка`
 }
 
-export function formatRatio(left: number, right: number) {
+/** "left = right", or "left ≈ right" when `right` already starts with the approximation sign. */
+export function formatEquation(left: string, right: string) {
+  return right.startsWith(APPROXIMATE_PREFIX.trim()) ? `${left} ${right}` : `${left} = ${right}`
+}
+
+/**
+ * "left:right". A pair of whole numbers is printed as it is, because that is already the
+ * reduced pair the caller worked out; squeezing it into a second, coarser fraction made
+ * the heading disagree with the accuracy note beside it. Any other pair is rounded to the
+ * nearest simple ratio and marked with "≈" unless it is exact. `approximate` marks a pair
+ * that is itself only an approximation.
+ */
+export function formatRatio(left: number, right: number, approximate = false) {
   if (!Number.isFinite(left) || !Number.isFinite(right) || left <= 0 || right <= 0) {
-    return `${integerFormatter.format(0)}:${integerFormatter.format(0)}`
+    return NOT_A_NUMBER
+  }
+
+  if (Number.isInteger(left) && Number.isInteger(right)) {
+    return `${approximate ? APPROXIMATE_PREFIX : ''}${integerFormatter.format(left)}:${integerFormatter.format(right)}`
   }
 
   const ratio = approximateFraction(left / right, 10)
+  const prefix = approximate || !isExactFraction(left / right, ratio) ? APPROXIMATE_PREFIX : ''
 
-  return `${integerFormatter.format(ratio.numerator)}:${integerFormatter.format(
+  return `${prefix}${integerFormatter.format(ratio.numerator)}:${integerFormatter.format(
     ratio.denominator,
   )}`
 }
@@ -105,6 +179,10 @@ export function describeRatioAccuracy(
 }
 
 export function formatExactRatio(value: number) {
+  if (!Number.isFinite(value)) {
+    return NOT_A_NUMBER
+  }
+
   return `${decimalFormatter.format(value)}:1`
 }
 
