@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=Prata&display=swap');
-
 :root {
   --bg-top: #e4efe1;
   --bg-bottom: #c9dbc8;
@@ -10,7 +8,12 @@
   --ink: #2c2017;
   --ink-strong: #1f140d;
   --ink-soft: rgba(44, 32, 23, 0.74);
-  --accent-ink: #8e5b24;
+  /* Darker than the first cut (#8e5b24): label text on the green page background and on
+     cream must reach 4.5:1 even where the page gradient is at its darkest. */
+  --accent-ink: #7a4d1c;
+  /* Keyboard focus ring. Dark felt on the light surfaces (about 11:1 on cream), gold on the
+     dark felt panels (see the overrides below). */
+  --focus-ring: var(--felt-deep);
   --font-ui: 'Manrope', sans-serif;
   --font-display: 'Prata', serif;
   --surface-fill: rgba(255, 248, 232, 0.92);
@@ -103,4 +106,28 @@ a {
 
 #root {
   isolation: isolate;
+}
+
+/* One visible keyboard focus ring for everything focusable. Component rules must not set
+   `outline: none` on :focus-visible, and a background tint is not a focus indicator: the
+   active tab and the pressed toggle already have a dark fill, so a tint changes nothing
+   there. The 2px offset leaves a gap of the surface colour between the control and the ring,
+   so the ring reads against the surface even when the control itself is dark green. */
+:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* On the dark felt panels the ring is gold. */
+.hero-focus :focus-visible,
+.result-card.primary :focus-visible,
+.igor-line-builder-note :focus-visible,
+.sheet-card.dark :focus-visible {
+  outline-color: var(--gold);
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline-color: Highlight;
+  }
 }

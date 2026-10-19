@@ -42,6 +42,8 @@ const quickHeroActions = [
 const BET_SLIDER_MIN = 1
 const BET_SLIDER_MAX = 300
 const BET_SLIDER_TICKS = [1, 25, 50, 75, 100, 150, 200, 300] as const
+// Labels dropped from the scale on a narrow phone, where eight of them overlap.
+const BET_SLIDER_MINOR_TICKS: readonly number[] = [25, 75, 150]
 const DRILL_TOLERANCE_POINTS = 1.5
 
 type QuickMetrics = ReturnType<typeof calculateMetrics>
@@ -202,7 +204,7 @@ export function QuickMode({
         </div>
       </header>
 
-      <main className="content-grid">
+      <div className="content-grid">
         <section className="calculator surface jump-target" id="quick-calculator">
           <div className="section-head">
             <div>
@@ -210,7 +212,6 @@ export function QuickMode({
               <h2>Размер ставки</h2>
             </div>
             <EditableNumberField
-              ariaLabel="Bet size percent"
               className="number-field bet-percent-field"
               inputMax={300}
               inputMin={1}
@@ -232,7 +233,8 @@ export function QuickMode({
           <div className="slider-block">
             <div className="slider-track-wrap">
               <input
-                aria-label="Bet size slider"
+                aria-label="Размер ставки, % банка"
+                aria-valuetext={`${formatDecimal(betPercent)}% банка`}
                 className="bet-slider"
                 max={BET_SLIDER_MAX}
                 min={BET_SLIDER_MIN}
@@ -256,7 +258,11 @@ export function QuickMode({
             <div className="slider-scale" aria-hidden="true">
               {BET_SLIDER_TICKS.map((tick) => (
                 <span
-                  className="slider-scale-mark"
+                  className={
+                    BET_SLIDER_MINOR_TICKS.includes(tick)
+                      ? 'slider-scale-mark minor'
+                      : 'slider-scale-mark'
+                  }
                   key={tick}
                   style={{ left: `${sliderPositionPercent(tick)}%` }}
                 >
@@ -272,6 +278,7 @@ export function QuickMode({
 
               return (
                 <button
+                  aria-pressed={isActive}
                   className={isActive ? 'preset active' : 'preset'}
                   key={size}
                   onClick={() => onBetPercentChange(size * 100)}
@@ -348,7 +355,7 @@ export function QuickMode({
             </p>
           </article>
         </section>
-      </main>
+      </div>
 
       <section className="surface lesson-card jump-target quick-drill-card" id="quick-drill">
         <div className="section-head compact">
@@ -386,7 +393,6 @@ export function QuickMode({
           }}
         >
           <EditableNumberField
-            ariaLabel="Drill fold equity guess"
             className="number-field compact-field"
             disabled={drill.checked}
             inputMax={100}

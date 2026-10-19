@@ -334,11 +334,16 @@ export function IgorMode({ displayMode }: IgorModeProps) {
         </div>
       </header>
 
-      <section className="surface igor-converter jump-target" id="igor-converter">
+      <section
+        aria-labelledby="igor-converter-title"
+        className="surface igor-converter jump-target"
+        id="igor-converter"
+        role="group"
+      >
         <div className="section-head">
           <div>
             <p className="kicker">Главный блок</p>
-            <h2>Знаю value или bluff — хочу вторую сторону диапазона</h2>
+            <h2 id="igor-converter-title">Знаю value или bluff — хочу вторую сторону диапазона</h2>
           </div>
           <p className="table-note">
             Это основной рабочий калькулятор. Вводишь пот и ставку, а дальше сразу видишь
@@ -348,7 +353,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           </p>
         </div>
 
-        <div className="pot-mode-switch" role="group" aria-label="Pot input mode">
+        <div className="pot-mode-switch" role="group" aria-label="Как вводить банк">
           <button
             aria-pressed={potInputMode === 'clean'}
             className={potInputMode === 'clean' ? 'mode-chip active' : 'mode-chip'}
@@ -417,7 +422,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           )}
         </p>
 
-        <div className="inventory-switch" role="group" aria-label="Known inventory mode">
+        <div className="inventory-switch" role="group" aria-label="Что известно">
           <button
             aria-pressed={knownMode === 'value'}
             className={knownMode === 'value' ? 'mode-chip active' : 'mode-chip'}
@@ -570,7 +575,6 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             }}
           >
             <EditableNumberField
-              ariaLabel="Inventory drill answer"
               className="number-field compact-field"
               disabled={inventoryDrill.checked}
               inputMin={0}
@@ -713,11 +717,13 @@ export function IgorMode({ displayMode }: IgorModeProps) {
         </div>
 
         <div className="igor-tool-grid">
-          <section className="surface igor-raises">
+          <section aria-labelledby="igor-raises-title" className="surface igor-raises" role="group">
             <div className="section-head compact">
               <div>
                 <p className="kicker">Против коллбота</p>
-                <h2>Сколько фолдов нужен рейзу и насколько сладкий колл ты оставляешь</h2>
+                <h2 id="igor-raises-title">
+                  Сколько фолдов нужен рейзу и насколько сладкий колл ты оставляешь
+                </h2>
               </div>
             </div>
 
@@ -795,11 +801,11 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             </p>
           </section>
 
-          <section className="surface igor-notes">
+          <section aria-labelledby="igor-notes-title" className="surface igor-notes" role="group">
             <div className="section-head compact">
               <div>
                 <p className="kicker">Блеф с эквити</p>
-                <h2>Если у блефа есть ауты, фолдов нужно меньше</h2>
+                <h2 id="igor-notes-title">Если у блефа есть ауты, фолдов нужно меньше</h2>
               </div>
               <p className="table-note">
                 Не все блефы «мёртвые». Если при колле у тебя остаётся equity, часть работы за

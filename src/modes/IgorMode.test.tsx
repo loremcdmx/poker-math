@@ -362,7 +362,7 @@ describe('IgorMode drill', () => {
   ]
 
   function drillAnswer() {
-    return screen.getByRole('textbox', { name: 'Inventory drill answer' })
+    return screen.getByRole('textbox', { name: /^Твой ответ, (bluff|value)$/ })
   }
 
   function drillStreak() {

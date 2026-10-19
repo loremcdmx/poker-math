@@ -19,6 +19,7 @@ import {
   formatPercent,
   formatSheetPercent,
   formatShare,
+  pluralizeRu,
 } from '../lib/formatters'
 import {
   analyzeRange,
@@ -518,7 +519,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
               <label className="outs-slider">
                 <span className="outs-slider-label">Ауты</span>
                 <input
-                  aria-label="Outs count"
+                  aria-valuetext={`${safeOuts} ${pluralizeRu(safeOuts, ['аут', 'аута', 'аутов'])}`}
                   className="outs-range"
                   max={20}
                   min={0}
@@ -544,6 +545,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
             <div className="outs-presets">
               {OUTS_PRESETS.map((preset) => (
                 <button
+                  aria-pressed={safeOuts === preset.outs}
                   className={
                     safeOuts === preset.outs ? 'quick-chip active' : 'quick-chip'
                   }
@@ -666,7 +668,6 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
                 }}
               >
                 <EditableNumberField
-                  ariaLabel="Outs equity drill guess"
                   className="number-field compact-field"
                   disabled={outsDrill.checked}
                   inputMax={100}
@@ -792,7 +793,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
               </p>
             </div>
 
-            <div className="combo-presets" role="group" aria-label="Range presets">
+            <div className="combo-presets" role="group" aria-label="Готовые диапазоны">
               {presetButtons.map((preset) => (
                 <button
                   className="mode-chip"
@@ -807,9 +808,9 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
 
             <div className="range-matrix-wrap">
               <div
-                aria-label="Preflop range grid"
+                aria-label="Сетка префлоп-диапазона"
                 className={isDragging ? 'range-matrix dragging' : 'range-matrix'}
-                role="grid"
+                role="group"
               >
                 <div className="range-axis range-corner" aria-hidden="true" />
                 {rangeRanks.map((rank) => (
@@ -826,7 +827,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
 
                       return (
                         <button
-                          aria-label={`Toggle ${cell.label}`}
+                          aria-label={`Класс ${cell.label}`}
                           aria-pressed={selected}
                           className={`range-cell ${cell.kind}${selected ? ' active' : ''}`}
                           key={cell.label}
@@ -874,7 +875,7 @@ export function CombinatoricsMode({ displayMode, workspace }: CombinatoricsModeP
               </div>
 
               <BoardPicker
-                ariaLabel="Combinatorics board picker"
+                ariaLabel="Выбор борда"
                 boardCards={boardCards}
                 boardSummary={boardSummary}
                 onClearBoard={clearBoard}

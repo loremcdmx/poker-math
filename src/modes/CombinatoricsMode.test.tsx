@@ -58,7 +58,7 @@ describe('CombinatoricsMode', () => {
     render(<CombinatoricsMode displayMode="fraction" />)
 
     expect(screen.getByRole('heading', { name: 'Правило 4 и 2 в деле' })).toBeInTheDocument()
-    expect(screen.getByRole('slider', { name: 'Outs count' })).toHaveValue('9')
+    expect(screen.getByRole('slider', { name: 'Ауты' })).toHaveValue('9')
     expect(screen.getByText('FD + стрит-дро')).toBeInTheDocument()
   })
 
@@ -165,7 +165,7 @@ describe('CombinatoricsMode', () => {
       render(<CombinatoricsMode displayMode="percent" />)
 
       await user.click(screen.getByRole('button', { name: 'Очистить' }))
-      await user.click(screen.getByRole('button', { name: 'Toggle AA' }))
+      await user.click(screen.getByRole('button', { name: 'Класс AA' }))
       await pickBoard(user, ['A♥', 'A♦', 'A♣'])
 
       expect(screen.getByRole('heading', { name: 'Весь диапазон заблокирован бордом' })).toBeInTheDocument()
@@ -177,7 +177,7 @@ describe('CombinatoricsMode', () => {
       render(<CombinatoricsMode displayMode="percent" />)
 
       await user.click(screen.getByRole('button', { name: 'Очистить' }))
-      await user.click(screen.getByRole('button', { name: 'Toggle 72o' }))
+      await user.click(screen.getByRole('button', { name: 'Класс 72o' }))
       await pickBoard(user, ['A♥', 'K♦', 'Q♣'])
 
       expect(groupText('Готовые руки')).toContain('Ни одно комбо не собрало')
@@ -292,7 +292,7 @@ describe('CombinatoricsMode', () => {
     it('never labels a rounded fraction "Точно" in fraction mode', () => {
       render(<CombinatoricsMode displayMode="fraction" />)
 
-      const slider = screen.getByRole('slider', { name: 'Outs count' })
+      const slider = screen.getByRole('slider', { name: 'Ауты' })
 
       fireEvent.change(slider, { target: { value: '1' } })
 
@@ -347,7 +347,7 @@ describe('CombinatoricsMode', () => {
 
   describe('outs drill', () => {
     function guessField() {
-      return screen.getByRole('textbox', { name: 'Outs equity drill guess' })
+      return screen.getByRole('textbox', { name: 'Твой ответ, %' })
     }
 
     /** The number in the "Серия" card (not its explanation, which has digits of its own). */

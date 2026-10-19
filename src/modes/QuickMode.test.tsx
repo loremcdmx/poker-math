@@ -45,7 +45,7 @@ function heroEquation() {
 }
 
 function betField() {
-  return screen.getByRole('textbox', { name: 'Bet size percent' })
+  return screen.getByRole('textbox', { name: 'Ставка, % банка' })
 }
 
 async function setBet(user: ReturnType<typeof userEvent.setup>, text: string) {
@@ -94,8 +94,8 @@ describe('QuickMode', () => {
 
     render(<QuickModeHarness />)
 
-    const input = screen.getByRole('textbox', { name: 'Bet size percent' })
-    const slider = screen.getByRole('slider', { name: 'Bet size slider' })
+    const input = screen.getByRole('textbox', { name: 'Ставка, % банка' })
+    const slider = screen.getByRole('slider', { name: 'Размер ставки, % банка' })
 
     await user.click(input)
     await user.clear(input)
@@ -109,8 +109,8 @@ describe('QuickMode', () => {
   it('rounds fractional bet input to an integer and locks the slider to it', () => {
     render(<QuickModeHarness />)
 
-    const input = screen.getByRole('textbox', { name: 'Bet size percent' })
-    const slider = screen.getByRole('slider', { name: 'Bet size slider' }) as HTMLInputElement
+    const input = screen.getByRole('textbox', { name: 'Ставка, % банка' })
+    const slider = screen.getByRole('slider', { name: 'Размер ставки, % банка' }) as HTMLInputElement
 
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: '140.5' } })
@@ -360,7 +360,7 @@ describe('QuickMode drill', () => {
   it('starts with an empty answer that cannot be checked', () => {
     render(<QuickModeHarness />)
 
-    expect(screen.getByRole('textbox', { name: 'Drill fold equity guess' })).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: 'Твой ответ, %' })).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Проверить' })).toBeDisabled()
   })
 
@@ -369,7 +369,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    await user.type(screen.getByRole('textbox', { name: 'Drill fold equity guess' }), '43')
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '43')
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
 
     expect(screen.getByText('Попал')).toBeInTheDocument()
@@ -388,7 +388,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    const answer = screen.getByRole('textbox', { name: 'Drill fold equity guess' })
+    const answer = screen.getByRole('textbox', { name: 'Твой ответ, %' })
     const check = screen.getByRole('button', { name: 'Проверить' })
 
     await user.type(answer, '43')
@@ -406,7 +406,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    await user.type(screen.getByRole('textbox', { name: 'Drill fold equity guess' }), '43{Enter}')
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '43{Enter}')
 
     expect(screen.getByText('Попал')).toBeInTheDocument()
     expect(drillStreak()).toBe('1')
@@ -417,7 +417,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    const answer = screen.getByRole('textbox', { name: 'Drill fold equity guess' })
+    const answer = screen.getByRole('textbox', { name: 'Твой ответ, %' })
 
     await user.type(answer, '43')
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
@@ -438,7 +438,7 @@ describe('QuickMode drill', () => {
     const { unmount } = render(<QuickModeHarness />)
 
     // 75% bet: answer 42,86. 40 is 2,86 off: more than 1,5, less than 4,5.
-    await user.type(screen.getByRole('textbox', { name: 'Drill fold equity guess' }), '40')
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '40')
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
 
     expect(screen.getByText('Близко')).toBeInTheDocument()
@@ -449,7 +449,7 @@ describe('QuickMode drill', () => {
     unmount()
     render(<QuickModeHarness />)
 
-    await user.type(screen.getByRole('textbox', { name: 'Drill fold equity guess' }), '10')
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '10')
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
 
     expect(screen.getByText('Мимо')).toBeInTheDocument()
@@ -462,7 +462,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    await user.type(screen.getByRole('textbox', { name: 'Drill fold equity guess' }), '10')
+    await user.type(screen.getByRole('textbox', { name: 'Твой ответ, %' }), '10')
     await user.click(screen.getByRole('button', { name: 'Проверить' }))
 
     // 42,857 - 10 = 32,857
@@ -478,7 +478,7 @@ describe('QuickMode drill', () => {
 
     render(<QuickModeHarness />)
 
-    const answer = screen.getByRole('textbox', { name: 'Drill fold equity guess' })
+    const answer = screen.getByRole('textbox', { name: 'Твой ответ, %' })
     const check = screen.getByRole('button', { name: 'Проверить' })
 
     await user.type(answer, '43')
@@ -535,7 +535,7 @@ describe('QuickMode drill', () => {
       )
 
       await user.type(
-        screen.getByRole('textbox', { name: 'Drill fold equity guess' }),
+        screen.getByRole('textbox', { name: 'Твой ответ, %' }),
         percent.replace('%', ''),
       )
       await user.click(screen.getByRole('button', { name: 'Проверить' }))

@@ -40,7 +40,7 @@ function getCardTone(card: CardCode) {
 }
 
 export function BoardPicker({
-  ariaLabel = 'Board picker',
+  ariaLabel = 'Выбор борда',
   boardCards,
   boardSummary,
   isCardDisabled,
@@ -54,7 +54,7 @@ export function BoardPicker({
   const hasBoardCards = selectedCards.size > 0
 
   return (
-    <div className="board-picker-panel" aria-label={ariaLabel}>
+    <div className="board-picker-panel" aria-label={ariaLabel} role="group">
       <div className="board-picker-header">
         <div className="board-picker-active">
           <p className="board-picker-kicker">Выбранный борд</p>
@@ -73,7 +73,7 @@ export function BoardPicker({
         </div>
       </div>
 
-      <div className="board-slots" role="group" aria-label="Board slots">
+      <div className="board-slots" role="group" aria-label="Слоты борда">
         {boardLabels.map((label, index) => {
           const card = boardCards[index]
           const filled = card !== ''
@@ -100,7 +100,7 @@ export function BoardPicker({
         })}
       </div>
 
-      <div className="card-picker" role="group" aria-label="Card picker">
+      <div className="card-picker" role="group" aria-label="Выбор карты">
         {cardSuits.map((suit) => (
           <div className="card-picker-row" key={suit}>
             <span
