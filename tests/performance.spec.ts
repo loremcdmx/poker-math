@@ -138,11 +138,11 @@ async function collectScrollPerf(
 }
 
 function assertScrollPerf(metrics: ScrollPerfMetrics) {
-  expect(metrics.contentVisibilityTargets).toBeGreaterThan(0)
-  expect(metrics.contentVisibilityAuto).toBe(metrics.contentVisibilityTargets)
-  if (metrics.nestedContentVisibilityTargets > 0) {
-    expect(metrics.nestedContentVisibilityAuto).toBe(metrics.nestedContentVisibilityTargets)
-  }
+  // content-visibility: auto was dropped on purpose. It made off-screen sections take a
+  // guessed height, so the page height jumped and the hero chips scrolled to the wrong place
+  // (see the chip tests in smoke.spec.ts). The frame-time budget below is what matters.
+  expect(metrics.contentVisibilityAuto).toBe(0)
+  expect(metrics.nestedContentVisibilityAuto).toBe(0)
   expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
   expect(metrics.frames).toBeGreaterThan(90)
   expect(metrics.longTaskCount).toBe(0)

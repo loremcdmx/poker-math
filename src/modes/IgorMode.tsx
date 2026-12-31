@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { EditableNumberField } from '../components/EditableNumberField'
 import { HeroActionChips } from '../components/HeroActionChips'
+import { drillVerdictLabels, judgeDrillAnswer, useDrillScore } from '../lib/drills'
 import {
   formatBetLabel,
   formatDecimal,
+  formatEquation,
   formatInteger,
   formatShare,
   formatSheetPercent,
@@ -16,13 +18,17 @@ import {
   calculateIgorInventory,
   calculateMetrics,
   calculateRaiseMetrics,
+  cleanFloat,
   igorLadderBets,
+  MAX_AMOUNT,
+  MAX_LINE_BET_PERCENT,
+  MIN_AMOUNT,
+  simplifyFraction,
   type DisplayMode,
   type IgorInventoryMode,
   type PotInputMode,
-  sanitizeNumber,
 } from '../lib/pokerMath'
-import { useLocalStorageState } from '../lib/storage'
+import { isNumberInRange, isOneOf, useLocalStorageState } from '../lib/storage'
 
 function scrollToSection(sectionId: string) {
   document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto', block: 'start' })
@@ -40,34 +46,85 @@ const INVENTORY_DRILL_SPOTS = [
   { bet: 40, knownCount: 8, knownMode: 'bluff', pot: 60 },
 ] as const
 
-type InventoryDrillSpot = (typeof INVENTORY_DRILL_SPOTS)[number]
+// Persisted Igor inputs are checked on load against the limits of the fields that edit
+// them (sanitizeMin / sanitizeMax on each EditableNumberField: MIN_AMOUNT..MAX_AMOUNT for
+// money, 0..MAX_LINE_BET_PERCENT for the line builder, 0..100 for equity).
+// Keep the two in step. A stored value outside them cannot have come from this UI, so it
+// falls back to the field default instead of reaching the math.
+const POT_INPUT_MODES: readonly PotInputMode[] = ['clean', 'client']
+const KNOWN_MODES: readonly IgorInventoryMode[] = ['value', 'bluff']
+const isStoredAmount = isNumberInRange(MIN_AMOUNT, MAX_AMOUNT)
+const isStoredNonNegative = isNumberInRange(0, MAX_AMOUNT)
+const isStoredPercent = isNumberInRange(0, 100)
+const isStoredLineBet = isNumberInRange(0, MAX_LINE_BET_PERCENT)
+
+const INVENTORY_DRILL_TOLERANCE = 0.5
+
+/** "1/3", or a decimal when it is exact to two places ("0,25", "2,5"): never a rounded 0,33. */
+function formatCoefficient(numerator: number, denominator: number) {
+  const fraction = simplifyFraction(numerator, denominator)
+  const decimal = fraction.numerator / fraction.denominator
+  const isShortDecimal = Math.abs(Math.round(decimal * 100) / 100 - decimal) < 1e-9
+
+  return isShortDecimal ? formatDecimal(decimal) : `${fraction.numerator}/${fraction.denominator}`
+}
 
 export function IgorMode({ displayMode }: IgorModeProps) {
   const [potInputMode, setPotInputMode] = useLocalStorageState<PotInputMode>(
     'pokermath.igor.pot-mode',
     'clean',
+    isOneOf(POT_INPUT_MODES),
   )
   const [knownMode, setKnownMode] = useLocalStorageState<IgorInventoryMode>(
     'pokermath.igor.known-mode',
     'value',
+    isOneOf(KNOWN_MODES),
   )
-  const [igorPot, setIgorPot] = useLocalStorageState('pokermath.igor.pot', 24)
-  const [igorBet, setIgorBet] = useLocalStorageState('pokermath.igor.bet', 19)
-  const [knownCount, setKnownCount] = useLocalStorageState('pokermath.igor.known-count', 88)
-  const [bluffPot, setBluffPot] = useLocalStorageState('pokermath.igor.bluff-pot', 100)
-  const [bluffBet, setBluffBet] = useLocalStorageState('pokermath.igor.bluff-bet', 50)
-  const [bluffEquity, setBluffEquity] = useLocalStorageState('pokermath.igor.bluff-equity', 25)
-  const [raisePot, setRaisePot] = useLocalStorageState('pokermath.igor.raise-pot', 8)
-  const [raiseBet, setRaiseBet] = useLocalStorageState('pokermath.igor.raise-bet', 5)
-  const [raiseTotal, setRaiseTotal] = useLocalStorageState('pokermath.igor.raise-total', 23)
-  const [lineStartPot, setLineStartPot] = useLocalStorageState('pokermath.igor.line-start-pot', 40)
-  const [lineFlopBet, setLineFlopBet] = useLocalStorageState('pokermath.igor.line-flop-bet', 33)
-  const [lineTurnBet, setLineTurnBet] = useLocalStorageState('pokermath.igor.line-turn-bet', 75)
-  const [lineRiverBet, setLineRiverBet] = useLocalStorageState('pokermath.igor.line-river-bet', 125)
+  const [igorPot, setIgorPot] = useLocalStorageState('pokermath.igor.pot', 24, isStoredAmount)
+  const [igorBet, setIgorBet] = useLocalStorageState('pokermath.igor.bet', 19, isStoredAmount)
+  const [knownCount, setKnownCount] = useLocalStorageState(
+    'pokermath.igor.known-count',
+    88,
+    isStoredNonNegative,
+  )
+  const [bluffPot, setBluffPot] = useLocalStorageState('pokermath.igor.bluff-pot', 100, isStoredAmount)
+  const [bluffBet, setBluffBet] = useLocalStorageState('pokermath.igor.bluff-bet', 50, isStoredAmount)
+  const [bluffEquity, setBluffEquity] = useLocalStorageState(
+    'pokermath.igor.bluff-equity',
+    25,
+    isStoredPercent,
+  )
+  const [raisePot, setRaisePot] = useLocalStorageState('pokermath.igor.raise-pot', 8, isStoredAmount)
+  const [raiseBet, setRaiseBet] = useLocalStorageState('pokermath.igor.raise-bet', 5, isStoredAmount)
+  const [raiseTotal, setRaiseTotal] = useLocalStorageState(
+    'pokermath.igor.raise-total',
+    23,
+    isStoredAmount,
+  )
+  const [lineStartPot, setLineStartPot] = useLocalStorageState(
+    'pokermath.igor.line-start-pot',
+    40,
+    isStoredAmount,
+  )
+  const [lineFlopBet, setLineFlopBet] = useLocalStorageState(
+    'pokermath.igor.line-flop-bet',
+    33,
+    isStoredLineBet,
+  )
+  const [lineTurnBet, setLineTurnBet] = useLocalStorageState(
+    'pokermath.igor.line-turn-bet',
+    75,
+    isStoredLineBet,
+  )
+  const [lineRiverBet, setLineRiverBet] = useLocalStorageState(
+    'pokermath.igor.line-river-bet',
+    125,
+    isStoredLineBet,
+  )
   const [inventoryDrillIndex, setInventoryDrillIndex] = useState(0)
-  const [inventoryDrillGuess, setInventoryDrillGuess] = useState(4)
-  const [inventoryDrillChecked, setInventoryDrillChecked] = useState(false)
-  const [inventoryDrillStreak, setInventoryDrillStreak] = useState(0)
+  const [inventoryDrillGuess, setInventoryDrillGuess] = useState<number | null>(null)
+  const inventoryDrill = useDrillScore()
+  const nextInventoryButtonRef = useRef<HTMLButtonElement>(null)
 
   const inventory = calculateIgorInventory(
     igorPot,
@@ -94,47 +151,53 @@ export function IgorMode({ displayMode }: IgorModeProps) {
     inventoryDrillSpot.knownMode === 'value'
       ? inventoryDrillMath.bluffCount
       : inventoryDrillMath.valueCount
-  const inventoryDrillDifference = Math.abs(inventoryDrillAnswer - inventoryDrillGuess)
-  const inventoryDrillSolved = inventoryDrillDifference <= 0.5
+  const inventoryDrillDifference =
+    inventoryDrillGuess === null ? 0 : Math.abs(inventoryDrillAnswer - inventoryDrillGuess)
+  const inventoryDrillVerdict = judgeDrillAnswer(inventoryDrillDifference, INVENTORY_DRILL_TOLERANCE)
+  const inventoryDrillAnswerIsRounded =
+    Math.abs(Math.round(inventoryDrillAnswer * 100) / 100 - inventoryDrillAnswer) > 1e-9
+  // The coefficient is bet / (pot + bet) when the value is known and its inverse when the
+  // bluff is known; it is printed as the exact fraction so every step multiplies out.
+  const inventoryDrillCoefficient =
+    inventoryDrillSpot.knownMode === 'value'
+      ? formatCoefficient(
+          inventoryDrillSpot.bet,
+          inventoryDrillSpot.pot + inventoryDrillSpot.bet,
+        )
+      : formatCoefficient(
+          inventoryDrillSpot.pot + inventoryDrillSpot.bet,
+          inventoryDrillSpot.bet,
+        )
+  const clientPotIsTooSmall = potInputMode === 'client' && !inventory.isValid
+  const raiseWasBelowCall = raiseTotal < raiseBet
 
+  // Same spot, written the other way: client pot = clean pot + bet. The number the user
+  // typed is only converted here, when they switch the mode, and never by editing the bet.
   function switchPotInputMode(nextMode: PotInputMode) {
     if (nextMode === potInputMode) {
       return
     }
 
-    setIgorPot((currentPot) =>
-      nextMode === 'client' ? currentPot + igorBet : Math.max(1, currentPot - igorBet),
-    )
+    if (nextMode === 'client') {
+      setIgorPot(Math.min(MAX_AMOUNT, cleanFloat(igorPot + igorBet)))
+    } else if (igorPot - igorBet >= MIN_AMOUNT) {
+      setIgorPot(cleanFloat(igorPot - igorBet))
+    }
+    // A client pot that is not above the bet has no clean pot to convert to: the typed
+    // number stays as it is rather than turning into an invented one.
+
     setPotInputMode(nextMode)
   }
 
-  function handleIgorBetChange(nextValue: number) {
-    const nextBet = sanitizeNumber(nextValue, igorBet, 1, 100000)
-
-    if (potInputMode === 'client') {
-      setIgorPot((currentPot) => {
-        const cleanPot = Math.max(1, currentPot - igorBet)
-        return cleanPot + nextBet
-      })
+  function checkInventoryDrill() {
+    if (inventoryDrillGuess === null) {
+      return
     }
 
-    setIgorBet(nextBet)
-  }
-
-  function getInventoryDrillAnswer(spot: InventoryDrillSpot) {
-    const spotMath = calculateIgorInventory(
-      spot.pot,
-      spot.bet,
-      'clean',
-      spot.knownMode,
-      spot.knownCount,
-    )
-    return spot.knownMode === 'value' ? spotMath.bluffCount : spotMath.valueCount
-  }
-
-  function checkInventoryDrill() {
-    setInventoryDrillChecked(true)
-    setInventoryDrillStreak((currentStreak) => (inventoryDrillSolved ? currentStreak + 1 : 0))
+    inventoryDrill.check(inventoryDrillVerdict === 'hit')
+    // The answer field and the check button lock with the spot, and a browser drops the focus
+    // of a control that gets disabled onto the page body: keep a keyboard user in place.
+    nextInventoryButtonRef.current?.focus()
   }
 
   function nextInventoryDrillRound() {
@@ -142,11 +205,10 @@ export function IgorMode({ displayMode }: IgorModeProps) {
       (index) => index !== inventoryDrillIndex,
     )
     const nextIndex = nextOptions[Math.floor(Math.random() * nextOptions.length)] ?? 0
-    const nextSpot = INVENTORY_DRILL_SPOTS[nextIndex] ?? INVENTORY_DRILL_SPOTS[0]
 
     setInventoryDrillIndex(nextIndex)
-    setInventoryDrillGuess(Math.round(getInventoryDrillAnswer(nextSpot)))
-    setInventoryDrillChecked(false)
+    setInventoryDrillGuess(null)
+    inventoryDrill.startNextRound()
   }
 
   const heroActions = [
@@ -213,14 +275,22 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           <div className="focus-equation">
             <span>{potInputMode === 'client' ? 'Пример на цифрах из клиента' : 'Пример на текущих числах'}</span>
             <p className="igor-focus-example">
-              {formatDecimal(
-                potInputMode === 'client' ? inventory.safePotInput : inventory.safePot,
-              )}{' '}
-              / {formatDecimal(inventory.safeBet)} ={' '}
-              {formatBetLabel(inventory.betPercentOfPot, displayMode)}
+              {inventory.isValid
+                ? formatEquation(
+                    `${formatDecimal(inventory.safeBet)} / ${formatDecimal(inventory.safePot)}`,
+                    formatBetLabel(inventory.betPercentOfPot, displayMode),
+                  )
+                : 'Банк должен быть больше ставки'}
             </p>
             <p>
-              {potInputMode === 'client' ? (
+              {clientPotIsTooSmall ? (
+                <>
+                  Рум показывает банк <strong>{formatDecimal(inventory.safePotInput)}</strong>, а
+                  ставка <strong>{formatDecimal(inventory.safeBet)}</strong>. В клиенте банк уже
+                  включает ставку, поэтому он не может быть меньше неё. Цифры появятся, когда
+                  банк станет больше ставки.
+                </>
+              ) : potInputMode === 'client' ? (
                 <>
                   Рум показывает банк <strong>{formatDecimal(inventory.safePotInput)}</strong>.
                   Калькулятор автоматически переводит это в чистый пот{' '}
@@ -230,7 +300,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
               ) : (
                 <>
                   Это не отдельный режим, а просто живой пример того, что посчитает главный
-                  блок ниже: колл по шансам <strong>{formatShare(inventory.oddsPercent, displayMode)}</strong>,
+                  блок ниже: эквити на колл <strong>{formatShare(inventory.oddsPercent, displayMode)}</strong>,
                   а на каждое <strong>1 value</strong> здесь можно держать примерно{' '}
                   <strong>{formatDecimal(inventory.bluffPerValue)} bluff</strong>.
                 </>
@@ -239,7 +309,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           </div>
           <div className="focus-metrics">
             <div>
-              <span>Колл по шансам</span>
+              <span>Эквити на колл</span>
               <strong>{formatShare(inventory.oddsPercent, displayMode)}</strong>
             </div>
             <div>
@@ -268,21 +338,26 @@ export function IgorMode({ displayMode }: IgorModeProps) {
         </div>
       </header>
 
-      <section className="surface igor-converter jump-target" id="igor-converter">
+      <section
+        aria-labelledby="igor-converter-title"
+        className="surface igor-converter jump-target"
+        id="igor-converter"
+        role="group"
+      >
         <div className="section-head">
           <div>
             <p className="kicker">Главный блок</p>
-            <h2>Знаю value или bluff — хочу вторую сторону диапазона</h2>
+            <h2 id="igor-converter-title">Знаю value или bluff — хочу вторую сторону диапазона</h2>
           </div>
           <p className="table-note">
             Это основной рабочий калькулятор. Вводишь пот и ставку, а дальше сразу видишь
-            колл по шансам, bluff share и перевод из одной стороны диапазона в другую. Здесь
-            удобно помнить, что <strong>одна и та же цифра B/(P+2B)</strong> живет и как
+            эквити на колл, bluff share и перевод из одной стороны диапазона в другую. Здесь
+            удобно помнить, что <strong>одна и та же цифра B/(P+2B)</strong> живёт и как
             bluff share, и как equity на колл.
           </p>
         </div>
 
-        <div className="pot-mode-switch" role="group" aria-label="Pot input mode">
+        <div className="pot-mode-switch" role="group" aria-label="Как вводить банк">
           <button
             aria-pressed={potInputMode === 'clean'}
             className={potInputMode === 'clean' ? 'mode-chip active' : 'mode-chip'}
@@ -308,22 +383,34 @@ export function IgorMode({ displayMode }: IgorModeProps) {
               inputMin={0}
               label={potInputMode === 'client' ? 'Банк в клиенте' : 'Банк до ставки'}
               onValueChange={setIgorPot}
-              sanitizeMin={0.01}
+              sanitizeMax={MAX_AMOUNT}
+              sanitizeMin={MIN_AMOUNT}
               value={igorPot}
             />
             <EditableNumberField
               className="number-field compact-field"
-              inputMin={1}
+              inputMin={0}
               label="Ставка"
-              onValueChange={handleIgorBetChange}
-              sanitizeMin={1}
+              onValueChange={setIgorBet}
+              sanitizeMax={MAX_AMOUNT}
+              sanitizeMin={MIN_AMOUNT}
               value={igorBet}
             />
           </div>
         </div>
 
-        <p className="input-hint">
-          {potInputMode === 'client' ? (
+        <p
+          className={clientPotIsTooSmall ? 'input-hint is-warning' : 'input-hint'}
+          role={clientPotIsTooSmall ? 'alert' : undefined}
+        >
+          {clientPotIsTooSmall ? (
+            <>
+              Банк в клиенте <strong>{formatDecimal(inventory.safePotInput)}</strong> не больше
+              ставки <strong>{formatDecimal(inventory.safeBet)}</strong>. В клиенте банк уже
+              включает ставку, поэтому введи банк больше ставки. Пока цифры не считаются, и ни
+              одно введённое число не меняется.
+            </>
+          ) : potInputMode === 'client' ? (
             <>
               Если в руме ты видишь банк <strong>{formatDecimal(inventory.safePotInput)}</strong>{' '}
               и ставку <strong>{formatDecimal(inventory.safeBet)}</strong>, калькулятор переводит
@@ -339,14 +426,14 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           )}
         </p>
 
-        <div className="inventory-switch" role="group" aria-label="Known inventory mode">
+        <div className="inventory-switch" role="group" aria-label="Что известно">
           <button
             aria-pressed={knownMode === 'value'}
             className={knownMode === 'value' ? 'mode-chip active' : 'mode-chip'}
             onClick={() => setKnownMode('value')}
             type="button"
           >
-            Я знаю, сколько велью
+            Я знаю, сколько value
           </button>
           <button
             aria-pressed={knownMode === 'bluff'}
@@ -367,7 +454,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             }}
             type="button"
           >
-            88 велью
+            88 value
           </button>
           <button
             className="quick-chip"
@@ -377,7 +464,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             }}
             type="button"
           >
-            15 велью
+            15 value
           </button>
           <button
             className="quick-chip"
@@ -396,13 +483,14 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             inputMin={0}
             label={knownMode === 'value' ? 'Сколько value' : 'Сколько bluff'}
             onValueChange={setKnownCount}
+            sanitizeMax={MAX_AMOUNT}
             sanitizeMin={0}
             value={knownCount}
           />
 
           <div className="igor-output-grid">
             <article className="sheet-card">
-              <span>Колл по шансам</span>
+              <span>Эквити на колл</span>
               <strong>{formatShare(inventory.oddsPercent, displayMode)}</strong>
             </article>
             <article className="sheet-card">
@@ -424,21 +512,23 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           </div>
         </div>
 
-        <p className="igor-summary">
-          Мнемоника: сначала считай <strong>ставка / (банк + ставка)</strong>. При банке{' '}
-          <strong>{formatDecimal(inventory.safePot)}</strong> и ставке{' '}
-          <strong>{formatDecimal(inventory.safeBet)}</strong>
-          {potInputMode === 'client' ? (
-            <>
-              {' '}
-              (в клиенте это выглядело бы как <strong>{formatDecimal(inventory.safePotInput)}</strong>)
-            </>
-          ) : null}
-          : <strong>{formatDecimal(inventory.valueCount)} value</strong> дают{' '}
-          <strong>{formatDecimal(inventory.bluffCount)} bluff</strong>. Вся ставка при этом
-          содержит <strong>{formatShare(inventory.bluffShareTotal, displayMode)}</strong> блефов. И эта
-          же цифра одновременно равна <strong>equity на колл</strong> против ставки.
-        </p>
+        {inventory.isValid ? (
+          <p className="igor-summary">
+            Мнемоника: сначала считай <strong>ставка / (банк + ставка)</strong>. При банке{' '}
+            <strong>{formatDecimal(inventory.safePot)}</strong> и ставке{' '}
+            <strong>{formatDecimal(inventory.safeBet)}</strong>
+            {potInputMode === 'client' ? (
+              <>
+                {' '}
+                (в клиенте это выглядело бы как <strong>{formatDecimal(inventory.safePotInput)}</strong>)
+              </>
+            ) : null}
+            : <strong>{formatDecimal(inventory.valueCount)} value</strong> дают{' '}
+            <strong>{formatDecimal(inventory.bluffCount)} bluff</strong>. Вся ставка при этом
+            содержит <strong>{formatShare(inventory.bluffShareTotal, displayMode)}</strong> блефов. И эта
+            же цифра одновременно равна <strong>equity на колл</strong> против ставки.
+          </p>
+        ) : null}
 
         <div className="quick-drill-card igor-inventory-drill">
           <div className="section-head compact">
@@ -473,40 +563,55 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             </article>
             <article className="result-card">
               <p className="card-label">Серия</p>
-              <h3>{formatInteger(inventoryDrillStreak)}</h3>
-              <p>Ответ принимается в пределах 0,5 комбо от точного числа.</p>
+              <h3>{formatInteger(inventoryDrill.streak)}</h3>
+              <p>
+                Ответ принимается в пределах 0,5 комбо от точного числа. Спот засчитывается один
+                раз, с первой проверки.
+              </p>
             </article>
           </div>
 
-          <div className="quick-drill-controls">
+          <form
+            className="quick-drill-controls"
+            onSubmit={(event) => {
+              event.preventDefault()
+              checkInventoryDrill()
+            }}
+          >
             <EditableNumberField
-              ariaLabel="Inventory drill answer"
               className="number-field compact-field"
+              disabled={inventoryDrill.checked}
               inputMin={0}
               label={
                 inventoryDrillSpot.knownMode === 'value'
                   ? 'Твой ответ, bluff'
                   : 'Твой ответ, value'
               }
-              onValueChange={(value) => {
-                setInventoryDrillGuess(value)
-                if (inventoryDrillChecked) {
-                  setInventoryDrillChecked(false)
-                }
-              }}
+              onValueChange={setInventoryDrillGuess}
+              placeholder="впиши свой ответ"
+              sanitizeMax={MAX_AMOUNT}
               sanitizeMin={0}
               value={inventoryDrillGuess}
             />
 
             <div className="quick-drill-actions">
-              <button className="mode-chip active" onClick={checkInventoryDrill} type="button">
+              <button
+                className="mode-chip active"
+                disabled={inventoryDrillGuess === null || inventoryDrill.checked}
+                type="submit"
+              >
                 Проверить
               </button>
-              <button className="mode-chip" onClick={nextInventoryDrillRound} type="button">
+              <button
+                className="mode-chip"
+                onClick={nextInventoryDrillRound}
+                ref={nextInventoryButtonRef}
+                type="button"
+              >
                 Новый спот
               </button>
             </div>
-          </div>
+          </form>
 
           <p className="igor-summary">
             Подсказка без спойлера:{' '}
@@ -523,76 +628,90 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             )}
           </p>
 
-          {inventoryDrillChecked ? (
-            <article
-              className={
-                inventoryDrillSolved
-                  ? 'result-card quick-drill-result success'
-                  : 'result-card quick-drill-result'
-              }
-            >
-              <p className="card-label">{inventoryDrillSolved ? 'Попал' : 'Мимо, но близко'}</p>
-              <h3>{formatDecimal(inventoryDrillAnswer)}</h3>
-              <p>
-                Твой ответ: <strong>{formatDecimal(inventoryDrillGuess)}</strong>, ошибка около{' '}
-                <strong>{formatDecimal(inventoryDrillDifference)}</strong> комбо.
-              </p>
-              <div className="quick-drill-solution" aria-label="Решение value bluff">
-                <p className="card-label">Решение по алгоритму</p>
-                {inventoryDrillSpot.knownMode === 'value' ? (
-                  <ol>
-                    <li>
-                      Сначала считаем bluff на 1 value:{' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.bet)} / (
-                        {formatDecimal(inventoryDrillSpot.pot)} +{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)})
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Коэффициент ={' '}
-                      <strong>{formatDecimal(inventoryDrillMath.bluffPerValue)}</strong>.
-                    </li>
-                    <li>
-                      Bluff = value × коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
-                        {formatDecimal(inventoryDrillMath.bluffPerValue)} ={' '}
-                        {formatDecimal(inventoryDrillAnswer)}
-                      </strong>
-                      .
-                    </li>
-                  </ol>
-                ) : (
-                  <ol>
-                    <li>
-                      Сначала считаем value на 1 bluff:{' '}
-                      <strong>
-                        ({formatDecimal(inventoryDrillSpot.pot)} +{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)}) /{' '}
-                        {formatDecimal(inventoryDrillSpot.bet)}
-                      </strong>
-                      .
-                    </li>
-                    <li>
-                      Коэффициент ={' '}
-                      <strong>{formatDecimal(inventoryDrillMath.valuePerBluff)}</strong>.
-                    </li>
-                    <li>
-                      Value = bluff × коэффициент ={' '}
-                      <strong>
-                        {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
-                        {formatDecimal(inventoryDrillMath.valuePerBluff)} ={' '}
-                        {formatDecimal(inventoryDrillAnswer)}
-                      </strong>
-                      .
-                    </li>
-                  </ol>
-                )}
-              </div>
-            </article>
-          ) : null}
+          <div aria-atomic="true" aria-live="polite" className="quick-drill-live">
+            {inventoryDrill.checked && inventoryDrillGuess !== null ? (
+              <article
+                className={
+                  inventoryDrillVerdict === 'hit'
+                    ? 'result-card quick-drill-result success'
+                    : 'result-card quick-drill-result'
+                }
+              >
+                <p className="card-label">{drillVerdictLabels[inventoryDrillVerdict]}</p>
+                <h3>{formatDecimal(inventoryDrillAnswer)}</h3>
+                <p>
+                  Твой ответ: <strong>{formatDecimal(inventoryDrillGuess)}</strong>, ошибка около{' '}
+                  <strong>{formatDecimal(inventoryDrillDifference)}</strong> комбо.
+                </p>
+                <div className="quick-drill-solution" aria-label="Решение value bluff">
+                  <p className="card-label">Решение по алгоритму</p>
+                  {inventoryDrillSpot.knownMode === 'value' ? (
+                    <ol>
+                      <li>
+                        Сначала считаем bluff на 1 value:{' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.bet)} / (
+                          {formatDecimal(inventoryDrillSpot.pot)} +{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)})
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.bet)} /{' '}
+                          {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} ={' '}
+                          {inventoryDrillCoefficient}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Bluff = value × коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
+                          {inventoryDrillCoefficient}{' '}
+                          {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
+                          {formatDecimal(inventoryDrillAnswer)}
+                        </strong>
+                        .
+                      </li>
+                    </ol>
+                  ) : (
+                    <ol>
+                      <li>
+                        Сначала считаем value на 1 bluff:{' '}
+                        <strong>
+                          ({formatDecimal(inventoryDrillSpot.pot)} +{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)}) /{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.pot + inventoryDrillSpot.bet)} /{' '}
+                          {formatDecimal(inventoryDrillSpot.bet)} ={' '}
+                          {inventoryDrillCoefficient}
+                        </strong>
+                        .
+                      </li>
+                      <li>
+                        Value = bluff × коэффициент ={' '}
+                        <strong>
+                          {formatDecimal(inventoryDrillSpot.knownCount)} ×{' '}
+                          {inventoryDrillCoefficient}{' '}
+                          {inventoryDrillAnswerIsRounded ? '≈' : '='}{' '}
+                          {formatDecimal(inventoryDrillAnswer)}
+                        </strong>
+                        .
+                      </li>
+                    </ol>
+                  )}
+                </div>
+              </article>
+            ) : null}
+          </div>
         </div>
       </section>
 
@@ -609,11 +728,13 @@ export function IgorMode({ displayMode }: IgorModeProps) {
         </div>
 
         <div className="igor-tool-grid">
-          <section className="surface igor-raises">
+          <section aria-labelledby="igor-raises-title" className="surface igor-raises" role="group">
             <div className="section-head compact">
               <div>
                 <p className="kicker">Против коллбота</p>
-                <h2>Сколько фолдов нужен рейзу и насколько сладкий колл ты оставляешь</h2>
+                <h2 id="igor-raises-title">
+                  Сколько фолдов нужен рейзу и насколько сладкий колл ты оставляешь
+                </h2>
               </div>
             </div>
 
@@ -623,7 +744,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 inputMin={0}
                 label="Банк до ставки"
                 onValueChange={setRaisePot}
-                sanitizeMin={0.01}
+                sanitizeMax={MAX_AMOUNT}
+                sanitizeMin={MIN_AMOUNT}
                 value={raisePot}
               />
               <EditableNumberField
@@ -631,7 +753,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 inputMin={0}
                 label="Ставка оппа"
                 onValueChange={setRaiseBet}
-                sanitizeMin={0.01}
+                sanitizeMax={MAX_AMOUNT}
+                sanitizeMin={MIN_AMOUNT}
                 value={raiseBet}
               />
               <EditableNumberField
@@ -639,10 +762,19 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 inputMin={0}
                 label="Наш рейз total"
                 onValueChange={setRaiseTotal}
-                sanitizeMin={0.01}
+                sanitizeMax={MAX_AMOUNT}
+                sanitizeMin={MIN_AMOUNT}
                 value={raiseTotal}
               />
             </div>
+
+            {raiseWasBelowCall ? (
+              <p className="input-hint is-warning">
+                Рейз total <strong>{formatDecimal(raiseTotal)}</strong> меньше ставки оппа{' '}
+                <strong>{formatDecimal(raiseBet)}</strong>, так что это просто колл. Считаем рейз
+                равным ставке оппа: <strong>{formatDecimal(raiseMetrics.safeRaiseTotal)}</strong>.
+              </p>
+            ) : null}
 
             <p className="input-hint">
               Мнемоника для коллбота: он смотрит на <strong>доплату</strong> и на{' '}
@@ -680,14 +812,14 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             </p>
           </section>
 
-          <section className="surface igor-notes">
+          <section aria-labelledby="igor-notes-title" className="surface igor-notes" role="group">
             <div className="section-head compact">
               <div>
                 <p className="kicker">Блеф с эквити</p>
-                <h2>Если у блефа есть ауты, фолдов нужно меньше</h2>
+                <h2 id="igor-notes-title">Если у блефа есть ауты, фолдов нужно меньше</h2>
               </div>
               <p className="table-note">
-                Не все блефы «мертвые». Если при колле у тебя остается equity, часть работы за
+                Не все блефы «мёртвые». Если при колле у тебя остаётся equity, часть работы за
                 FE уже делает доезд. Самая полезная мнемоника тут: <strong>bluff share = call equity = equity без FE</strong>.
               </p>
             </div>
@@ -699,7 +831,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                   inputMin={0}
                   label="Банк"
                   onValueChange={setBluffPot}
-                  sanitizeMin={0.01}
+                  sanitizeMax={MAX_AMOUNT}
+                  sanitizeMin={MIN_AMOUNT}
                   value={bluffPot}
                 />
                 <EditableNumberField
@@ -707,7 +840,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                   inputMin={0}
                   label="Ставка"
                   onValueChange={setBluffBet}
-                  sanitizeMin={0.01}
+                  sanitizeMax={MAX_AMOUNT}
+                  sanitizeMin={MIN_AMOUNT}
                   value={bluffBet}
                 />
                 <EditableNumberField
@@ -733,7 +867,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 <strong>{formatShare(bluffWithEquity.pureFe, displayMode)}</strong>
               </article>
               <article className="sheet-card">
-                <span>Эквити без FE</span>
+                <span>Эквити, где фолды не нужны</span>
                 <strong>{formatShare(bluffWithEquity.noFoldEquity, displayMode)}</strong>
               </article>
               <article className="sheet-card">
@@ -754,7 +888,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
             </p>
 
             <p className="input-hint">
-              Это <strong>не</strong> порог для value-бета. Здесь сравнение идет с
+              Это <strong>не</strong> порог для value-бета. Здесь сравнение идёт с
               <strong> give-up / нулевой реализацией</strong>: ставим блеф и смотрим, сколько
               фолдов нужно, чтобы сама ставка не была минусовой. Поэтому на ривере value-бету
               действительно нужно <strong>50%+ против calling range</strong>, а этому виджету
@@ -843,7 +977,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 inputMin={0}
                 label="Стартовый банк"
                 onValueChange={setLineStartPot}
-                sanitizeMin={0.01}
+                sanitizeMax={MAX_AMOUNT}
+                sanitizeMin={MIN_AMOUNT}
                 value={lineStartPot}
               />
               <div className="line-builder-node-meta line-builder-node-meta-single">
@@ -868,7 +1003,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                   <strong>
                     {step.active
                       ? displayMode === 'percent'
-                        ? `${formatInteger(step.betPercent)}% банка`
+                        ? `${formatDecimal(step.betPercent)}% банка`
                         : formatBetLabel(step.betMultiple, displayMode)
                       : 'Чек / 0%'}
                   </strong>
@@ -884,6 +1019,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                         ? setLineTurnBet
                         : setLineRiverBet
                   }
+                  sanitizeMax={MAX_LINE_BET_PERCENT}
                   sanitizeMin={0}
                   value={step.betPercent}
                 />
@@ -897,7 +1033,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                     <strong>{step.active ? formatDecimal(step.betSize) : 'Чек'}</strong>
                   </div>
                   <div>
-                    <span>Фолдов нужно</span>
+                    <span>Фолдов нужно (одна ставка)</span>
                     <strong>
                       {step.metrics === null
                         ? '—'
@@ -922,7 +1058,10 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           <article className="result-card">
             <p className="card-label">Всего инвестируем</p>
             <h3>{formatDecimal(linePlan.totalInvestment)}</h3>
-            <p>Сумма всех ставок по линии без учёта префлопа и рейк-эффектов.</p>
+            <p>
+              Максимум: сумма всех ставок, если оппонент коллит каждую улицу. Без учёта префлопа
+              и рейк-эффектов.
+            </p>
           </article>
         </div>
 
@@ -934,10 +1073,10 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                 <th scope="col">Улица</th>
                 <th scope="col">Банк до ставки</th>
                 <th scope="col">Ставка</th>
-                <th scope="col">Фолдов нужно</th>
-                <th scope="col">Bluff share</th>
+                <th scope="col">Фолдов нужно (одна ставка)</th>
+                <th scope="col">Bluff share (формула ривера)</th>
                 <th scope="col">Банк после колла</th>
-                <th scope="col">Инвестировано суммарно</th>
+                <th scope="col">Инвестировано, если коллят</th>
               </tr>
             </thead>
             <tbody>
@@ -947,7 +1086,7 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                   <td>{formatDecimal(step.potBefore)}</td>
                   <td>
                     {step.active
-                      ? `${formatDecimal(step.betSize)} (${formatInteger(step.betPercent)}%)`
+                      ? `${formatDecimal(step.betSize)} (${formatDecimal(step.betPercent)}%)`
                       : 'Чек'}
                   </td>
                   <td>
@@ -972,6 +1111,12 @@ export function IgorMode({ displayMode }: IgorModeProps) {
           Логика чтения простая: каждая следующая улица уже работает от раздутого банка. Поэтому
           даже одинаковый по проценту сайзинг на тёрне и ривере в абсолютных фишках ощущается
           совсем по-разному.
+        </p>
+
+        <p className="input-hint">
+          «Фолдов нужно» считается для каждой ставки отдельно: чистый блеф на этой улице, без
+          equity и без следующих ставок. «Bluff share» — это формула ривера B / (P + 2B); на
+          флопе и тёрне она не говорит, сколько блефов держать.
         </p>
       </section>
 
@@ -1061,12 +1206,8 @@ export function IgorMode({ displayMode }: IgorModeProps) {
                         ? formatSheetRoundedPercent(metrics.mdf)
                         : formatShare(metrics.mdf, displayMode)}
                     </td>
-                    <td>{formatDecimal(metrics.breakEvenFe)}</td>
-                    <td>
-                      {formatDecimal(
-                        metrics.valueToBluff.numerator / metrics.valueToBluff.denominator,
-                      )}
-                    </td>
+                    <td>{formatDecimal(metrics.bluffPerValue)}</td>
+                    <td>{formatDecimal(metrics.valuePerBluff)}</td>
                   </tr>
                 )
               })}

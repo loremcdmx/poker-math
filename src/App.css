@@ -169,11 +169,9 @@
     transform 0.16s ease;
 }
 
-.global-display-item:hover,
-.global-display-item:focus-visible {
+.global-display-item:hover {
   background: rgba(24, 92, 76, 0.08);
   color: var(--ink-strong);
-  outline: none;
 }
 
 .global-display-item.active {
@@ -196,11 +194,9 @@
     transform 0.16s ease;
 }
 
-.mode-switch-item:hover,
-.mode-switch-item:focus-visible {
+.mode-switch-item:hover {
   background: rgba(24, 92, 76, 0.08);
   color: var(--ink-strong);
-  outline: none;
 }
 
 .mode-switch-item.active {
@@ -209,32 +205,15 @@
 }
 
 [role='tabpanel']:focus-visible {
-  outline: 2px solid rgba(24, 92, 76, 0.38);
   outline-offset: 6px;
   border-radius: 18px;
 }
 
-[role='tabpanel'] > .hero-panel,
-[role='tabpanel'] > .surface,
-[role='tabpanel'] > .lesson-grid,
-[role='tabpanel'] > .content-grid,
-[role='tabpanel'] > .igor-stack,
-[role='tabpanel'] > .summary-grid,
-[role='tabpanel'] > .advanced-layout,
-[role='tabpanel'] > .advanced-lock-wrap {
-  content-visibility: auto;
-  contain-intrinsic-size: 720px;
-}
-
-.igor-stack > *,
-.summary-grid > *,
-.lesson-grid > *,
-.advanced-layout > *,
-.combo-guide-grid > *,
-.combo-table-stack > * {
-  content-visibility: auto;
-  contain-intrinsic-size: 420px;
-}
+/* No content-visibility here. It laid off-screen sections out at a guessed 720px / 420px
+   (and 420px wide), so the page height jumped while scrolling and the hero chips scrolled
+   to a position computed from the wrong layout, often landing next to their section
+   instead of on it. The pages are about a thousand DOM nodes; skipping their layout was
+   not worth a wrong anchor. */
 
 .surface,
 .result-card {
@@ -379,7 +358,6 @@
   border-color: rgba(24, 92, 76, 0.24);
   background: rgba(24, 92, 76, 0.08);
   box-shadow: 0 8px 16px rgba(9, 37, 31, 0.06);
-  outline: none;
 }
 
 .hero-focus {
@@ -419,11 +397,9 @@
     color 0.16s ease;
 }
 
-.toggle-item:hover,
-.toggle-item:focus-visible {
+.toggle-item:hover {
   background: rgba(255, 247, 224, 0.08);
   color: var(--felt-cream);
-  outline: none;
 }
 
 .toggle-item.active {
@@ -504,7 +480,7 @@
   line-height: 1.2;
   letter-spacing: var(--tracking-kicker);
   text-transform: uppercase;
-  color: rgba(255, 248, 236, 0.58);
+  color: rgba(255, 248, 236, 0.8);
 }
 
 .focus-equation strong,
@@ -1115,7 +1091,8 @@
 .number-field input {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(52, 35, 22, 0.12);
+  /* The field boundary must reach 3:1 against the card (WCAG 1.4.11); 0.12 gave 1.26:1. */
+  border: 1px solid rgba(52, 35, 22, 0.54);
   background: rgba(255, 252, 246, 0.9);
   padding: 12px 14px;
   font: inherit;
@@ -1127,9 +1104,7 @@
 }
 
 .number-field input:focus-visible {
-  outline: none;
-  border-color: rgba(24, 92, 76, 0.32);
-  box-shadow: 0 0 0 4px rgba(24, 92, 76, 0.1);
+  border-color: var(--focus-ring);
 }
 
 .slider-block {
@@ -1202,11 +1177,12 @@
 }
 
 .slider-scale {
+  container-type: inline-size;
   position: relative;
   height: 1.4em;
   margin-top: 10px;
   font-size: 0.78rem;
-  color: rgba(52, 35, 22, 0.58);
+  color: rgba(52, 35, 22, 0.72);
 }
 
 .slider-scale-mark {
@@ -1263,7 +1239,6 @@
   transform: translateY(-1px);
   border-color: rgba(24, 92, 76, 0.3);
   box-shadow: 0 8px 18px rgba(9, 37, 31, 0.08);
-  outline: none;
 }
 
 .preset.active {
@@ -1274,6 +1249,10 @@
 .preset small {
   color: inherit;
   opacity: 0.76;
+}
+
+.preset.active small {
+  opacity: 1;
 }
 
 .formula-strip {
@@ -1329,7 +1308,6 @@
   margin: -6px 0 14px;
   font-size: 0.82rem;
   color: var(--ink-soft);
-  opacity: 0.78;
 }
 
 .result-card.primary .ratio-exact {
@@ -1341,11 +1319,11 @@
   margin-top: 14px;
   font-size: 0.82rem;
   line-height: 1.5;
-  opacity: 0.78;
 }
 
 .result-card.primary .card-footnote {
   color: inherit;
+  opacity: 0.86;
 }
 
 .lesson-grid {
@@ -1530,7 +1508,6 @@ tbody tr:hover td {
 .quick-chip:focus-visible,
 .mode-chip:hover,
 .mode-chip:focus-visible {
-  outline: none;
   transform: translateY(-1px);
   box-shadow: 0 8px 16px rgba(9, 37, 31, 0.06);
 }
@@ -1838,8 +1815,13 @@ tbody tr:hover td {
 }
 
 .range-matrix-wrap {
-  margin-top: 20px;
+  /* The 6px padding is cancelled by the negative margins: it only leaves room for the 5px
+     focus ring of the cells on the grid edge, which the scroll box would otherwise clip. */
+  margin: 14px -6px 0;
+  padding: 6px;
   overflow: auto;
+  /* When focus scrolls a cell into view it stops 8px short of the edge, so its ring shows. */
+  scroll-padding: 8px;
 }
 
 .range-matrix {
@@ -1964,7 +1946,6 @@ tbody tr:hover td {
   transform: translateY(-1px);
   border-color: rgba(24, 92, 76, 0.3);
   box-shadow: 0 8px 16px rgba(9, 37, 31, 0.06);
-  outline: none;
 }
 
 .range-cell.active {
@@ -2121,7 +2102,6 @@ tbody tr:hover td {
   transform: translateY(-1px);
   border-color: rgba(24, 92, 76, 0.24);
   box-shadow: 0 8px 18px rgba(9, 37, 31, 0.06);
-  outline: none;
 }
 
 .board-slot.filled {
@@ -2136,8 +2116,8 @@ tbody tr:hover td {
 }
 
 .board-slot-label {
-  font-size: 0.62rem;
-  letter-spacing: 0.1em;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
   line-height: 1.05;
   text-transform: uppercase;
   color: var(--accent-ink);
@@ -2277,7 +2257,6 @@ tbody tr:hover td {
 .card-picker-cell:focus-visible {
   transform: translateY(-1px);
   border-color: rgba(24, 92, 76, 0.28);
-  outline: none;
 }
 
 .card-picker-cell.selected {
@@ -2934,9 +2913,12 @@ tbody tr:hover td {
     padding: 8px 3px;
   }
 
+  /* Five slots share a 300px row here: lower case is narrower than the tracked capitals,
+     so the label can stay at 11px instead of shrinking to 8px. */
   .board-slot-label {
-    font-size: 0.52rem;
-    letter-spacing: 0.06em;
+    font-size: 0.7rem;
+    letter-spacing: 0.01em;
+    text-transform: none;
   }
 
   .combo-guide-grid {
@@ -2960,8 +2942,8 @@ tbody tr:hover td {
 
   .focus-equation > span,
   .focus-metrics span {
-    font-size: 0.68rem;
-    letter-spacing: 0.12em;
+    font-size: 0.7rem;
+    letter-spacing: 0.08em;
   }
 
   .igor-focus-title {
@@ -3125,7 +3107,7 @@ tbody tr:hover td {
 }
 
 .hero-focus .focus-label {
-  color: rgba(236, 181, 90, 0.78);
+  color: rgba(236, 181, 90, 0.94);
 }
 
 .hero-focus .focus-size {
@@ -3225,7 +3207,7 @@ tbody tr:hover td {
 }
 
 .preset.active small {
-  color: rgba(255, 247, 224, 0.78);
+  color: rgba(255, 247, 224, 0.92);
 }
 
 .mode-switch-item.active,
@@ -3297,8 +3279,12 @@ tbody tr:hover td {
   position: relative;
 }
 
+/* The arrow is decoration: the second declaration gives it an empty text alternative, so a
+   screen reader reads "К калькулятору", not "К калькулятору→". Browsers that do not know the
+   alt syntax drop that declaration and keep the first one. */
 .hero-chip::after {
   content: '→';
+  content: '→' / '';
   margin-left: 6px;
   opacity: 0;
   transform: translateX(-3px);
@@ -3444,7 +3430,7 @@ tbody tr:hover td {
   display: flex;
   justify-content: space-between;
   font-size: 0.76rem;
-  color: rgba(52, 35, 22, 0.58);
+  color: rgba(52, 35, 22, 0.72);
 }
 
 .outs-counter {
@@ -3640,5 +3626,106 @@ tbody tr:hover td {
   .global-display-item {
     padding: 8px 10px;
     font-size: 0.86rem;
+  }
+}
+
+/* ================= honest numbers: hints, approximations, warnings ================= */
+
+.field-hint {
+  display: block;
+  width: 100%;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--accent-ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.field-hint.is-invalid {
+  color: #9b2c1f;
+}
+
+.input-hint.is-warning {
+  color: #9b2c1f;
+  font-weight: 600;
+}
+
+.focus-equation .mnemonic-note {
+  margin: 0;
+  font-size: 0.82rem;
+  opacity: 0.8;
+}
+
+.fraction-legend {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+/* ================= phone: tap targets, drill row, slider scale ================= */
+
+/* Board card picker. Thirteen ranks in one row left cells 17px wide on a 390px phone, under
+   the 24px WCAG 2.5.8 minimum. Below 600px each suit wraps to two lines of 7 + 6 ranks:
+   about 33 x 42px cells at 390px, 22 x 42px at 320px. */
+@media (max-width: 600px) {
+  .card-picker-row {
+    grid-template-columns: 20px repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .card-picker-suit {
+    grid-row: span 2;
+  }
+
+  .card-picker-cell {
+    min-height: 42px;
+    padding: 6px 2px;
+    font-size: 0.95rem;
+  }
+}
+
+/* A 320px phone: a narrower suit column and tighter padding keep the cells at 24px or more. */
+@media (max-width: 360px) {
+  .card-picker {
+    padding: 8px;
+  }
+
+  .card-picker-row {
+    grid-template-columns: 16px repeat(7, minmax(0, 1fr));
+    gap: 3px;
+  }
+}
+
+/* Tabs and the display toggle were 42px and 37px high on a phone. */
+@media (max-width: 560px) {
+  .mode-switch-item {
+    min-height: 44px;
+  }
+
+  .global-display-item {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 720px) {
+  /* The drill answer was 119px tall with its label far above it: in a column the 220px
+     flex-basis of a compact field becomes its height. */
+  .quick-drill-controls > .compact-field,
+  .inline-fields > .compact-field {
+    flex: 0 0 auto;
+  }
+}
+
+/* Slider scale: eight labels need about 450px side by side, narrower they fuse ("1%25%").
+   The minor ones (25, 75, 150) are dropped then; the track keeps all eight ticks. This
+   follows the width of the scale itself, not the viewport: the scale is 359px wide on a 421px
+   phone, and 434px in the two-column desktop at 990px. */
+@container (max-width: 28rem) {
+  .slider-scale-mark.minor {
+    display: none;
   }
 }
